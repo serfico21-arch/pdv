@@ -13,7 +13,7 @@ Gestor de frente de caixa, estoque e financeiro. Funciona offline, no navegador 
 certutil -hashfile FCostaGestor-Instalador.exe SHA256
 ```
 
-Deve resultar em: `<!--SHA-->8e96f3b64a14a9c327606a006ac9824955a90d062cbc85e63fcba01b3d5e8b89<!--/SHA-->`
+Deve resultar em: `<!--SHA-->bbbd032f4ad2c65db4cc9befb7fc372289f3d6c013be3942ac4a3295153ebc13<!--/SHA-->`
 
 ## Atenção com os dados
 
