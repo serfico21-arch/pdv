@@ -2779,6 +2779,8 @@ async function loadKey(key, fallback){
 }
 async function saveKey(key, value, tentativa){
   tentativa = tentativa || 1;
+  // Janela pausada (o gestor está aberto em outra janela): NUNCA grava, para não apagar o que a outra registrou.
+  if(typeof _janelaPausada!=='undefined' && _janelaPausada){ mostrarTelaPausada(); return; }
   try{
     await idbSet(key, JSON.stringify(value));
     try{ localStorage.setItem(key, JSON.stringify(value)); }catch(e){ /* apenas reserva extra, ignora erro de espaço */ }
@@ -4704,7 +4706,7 @@ function leitorProcessarFila(){
   }
   if(leitorFila.length) setTimeout(()=>showToast('📱 Há mais '+leitorFila.length+' nota(s) do celular esperando. Termine esta primeiro.', 6000), 4500);
 }
-setInterval(()=>{ if(!document.hidden) leitorBuscar(); }, 5000);
+setInterval(()=>{ if(!document.hidden && !_janelaPausada) leitorBuscar(); }, 5000);
 async function nfAbrirSiteXml(){
   if(!nfChaveLida) return;
   try{ await navigator.clipboard.writeText(nfChaveLida.chave); showToast('Chave copiada. No site, cole com Ctrl+V. Baixe o XML e depois escolha o arquivo aqui.', 8000); }
@@ -7773,6 +7775,7 @@ function fazerBackupAutomatico(forcar){
   return enfileirarAuto(async ()=>{
     if(!forcar && !_autoSujo) return;
     if(_autoPausado && !forcar) return;   // aguardando decisão sobre possível perda de dados
+    if(_janelaPausada) return;            // outra janela é a que está valendo
     if(!temDadosNoDB()) return;          // nunca guarda cópia "vazia"
     const versao = _autoVersao;
     try{
@@ -7838,6 +7841,7 @@ function renderAutoBackupBox(){
     ${pastaHtml}
     <div style="margin-top:12px;">
       <button class="btn btn-outline btn-sm" onclick="fazerBackupAutomatico(true).then(()=>showToast('Cópia automática feita agora.'))">Fazer cópia agora</button>
+      <button class="btn btn-primary btn-sm" onclick="procurarVendasPerdidas()">🔎 Procurar vendas perdidas</button>
     </div>
     ${meta.length ? `<div style="overflow-x:auto; margin-top:10px;"><table><thead><tr><th>Tipo</th><th>Data e hora</th><th>Conteúdo</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>` : ''}`;
 }
@@ -8001,7 +8005,7 @@ async function iniciarBackupAutomatico(){
 /* ================================================================
    ATUALIZAÇÕES — verifica no GitHub se existe versão mais nova
    ================================================================ */
-const APP_VERSAO = '2.6.4';
+const APP_VERSAO = '2.6.5';
 const URL_VERSAO = 'https://raw.githubusercontent.com/serfico21-arch/pdv/main/versao.json';
 const URL_REPO_OK = 'https://github.com/serfico21-arch/pdv/';
 let _upd = { checando:false, ultima:null, info:null, erro:null, avisou:false };
@@ -8733,8 +8737,178 @@ async function aplicarResetAcesso(){
   askCadastroPassword();
 }
 
+/* ---------------- Uma janela só (2.6.5) ----------------
+   Se o gestor fica aberto em 2 janelas/abas, cada uma guarda sua própria lista de vendas
+   na memória e, ao gravar, apaga o que a outra registrou. Agora só UMA janela fica valendo:
+   a outra mostra um aviso e não grava nada. Usa trava do navegador (navigator.locks) e,
+   como reserva, um "sinal de vida" no localStorage. */
+const JANELA_ID = 'j'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const JANELA_KEY = 'pc_janela_dona';
+const JANELA_LOCK = 'fcosta-gestor-janela';
+var _janelaPausada = false, _janelaDona = false, _janelaTimer = null, _janelaCanal = null;
+function _lerDona(){ try{ return JSON.parse(localStorage.getItem(JANELA_KEY)||'null'); }catch(e){ return null; } }
+function _gravarDona(){ try{ localStorage.setItem(JANELA_KEY, JSON.stringify({id:JANELA_ID, t:Date.now()})); }catch(e){} }
+async function _outraJanelaAberta(){
+  if(navigator.locks && navigator.locks.request){
+    try{
+      const livre = await navigator.locks.request(JANELA_LOCK, {ifAvailable:true}, l=>!!l);
+      if(!livre) return true;
+    }catch(e){ /* sem trava: usa só o sinal de vida */ }
+  }
+  const d = _lerDona();
+  return !!(d && d.id!==JANELA_ID && (Date.now()-d.t) < 8000);
+}
+function _segurarTrava(roubar){
+  if(!(navigator.locks && navigator.locks.request)) return;
+  try{
+    navigator.locks.request(JANELA_LOCK, roubar ? {steal:true} : {}, ()=>new Promise(()=>{}))
+      .catch(()=>{ if(_janelaDona) pausarEstaJanela(); });   // outra janela tomou a trava
+  }catch(e){}
+}
+function _virarDona(roubar){
+  _janelaPausada = false; _janelaDona = true;
+  _gravarDona(); _segurarTrava(roubar);
+  try{ if(_janelaCanal) _janelaCanal.postMessage({tipo:'assumi', id:JANELA_ID}); }catch(e){}
+  clearInterval(_janelaTimer);
+  _janelaTimer = setInterval(()=>{
+    if(!_janelaDona) return;
+    const d = _lerDona();
+    if(d && d.id!==JANELA_ID && (Date.now()-d.t) < 8000){ pausarEstaJanela(); return; }
+    _gravarDona();
+  }, 2000);
+}
+function _ouvirOutrasJanelas(){
+  try{
+    if(typeof BroadcastChannel==='function'){
+      _janelaCanal = new BroadcastChannel('fcosta-gestor-janela');
+      _janelaCanal.onmessage = ev=>{ if(ev.data && ev.data.tipo==='assumi' && ev.data.id!==JANELA_ID && _janelaDona) pausarEstaJanela(); };
+    }
+  }catch(e){}
+  window.addEventListener('storage', ev=>{
+    if(ev.key!==JANELA_KEY || !_janelaDona) return;
+    const d = _lerDona();
+    if(d && d.id!==JANELA_ID) pausarEstaJanela();
+  });
+  window.addEventListener('pagehide', ()=>{
+    const d = _lerDona();
+    if(_janelaDona && d && d.id===JANELA_ID){ try{ localStorage.removeItem(JANELA_KEY); }catch(e){} }
+  });
+}
+function pausarEstaJanela(){
+  if(_janelaPausada) return;
+  _janelaPausada = true; _janelaDona = false;
+  clearInterval(_janelaTimer);
+  mostrarTelaPausada();
+}
+function _telaJanela(html){
+  let el = document.getElementById('janelaTela'); if(el) el.remove();
+  el = document.createElement('div'); el.id = 'janelaTela';
+  el.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(20,32,107,.96);display:flex;align-items:center;justify-content:center;padding:16px;font-family:system-ui,"Segoe UI",sans-serif';
+  el.innerHTML = '<div style="background:#fff;color:#14206b;max-width:560px;width:100%;border-radius:16px;padding:28px;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.5)">'+html+'</div>';
+  document.body.appendChild(el);
+}
+function mostrarTelaPausada(){
+  if(!_janelaPausada) return;
+  if(document.getElementById('janelaTela')) return;
+  _telaJanela('<div style="font-size:60px;line-height:1">⏸️</div>'
+    + '<h2 style="margin:10px 0 8px;font-size:1.6rem">Esta janela foi PAUSADA</h2>'
+    + '<p style="font-size:1.1rem;margin:0 0 6px">O gestor foi aberto em <strong>outra janela</strong>.</p>'
+    + '<p style="font-size:1.05rem;margin:0 0 18px">Para não perder vendas, só uma janela pode registrar. Feche esta janela e use a outra.</p>'
+    + '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">'
+    + '<button class="btn btn-ghost" onclick="window.close()">Fechar esta janela</button>'
+    + '<button class="btn btn-primary" onclick="usarEstaJanelaDeNovo()">Usar ESTA janela (a outra para)</button></div>'
+    + '<p style="font-size:.85rem;color:#6d645b;margin:14px 0 0">Versão '+APP_VERSAO+'</p>');
+}
+async function usarEstaJanelaDeNovo(){
+  _virarDona(true);
+  await loadAll();                 // pega tudo o que a outra janela registrou
+  const el = document.getElementById('janelaTela'); if(el) el.remove();
+  try{ fillOperatorSelect(); renderNav(); renderContent(); }catch(e){ location.reload(); }
+  showToast('✅ Esta janela voltou a valer. Dados atualizados.', 4000);
+}
+async function garantirJanelaUnica(){
+  _ouvirOutrasJanelas();
+  if(!(await _outraJanelaAberta())){ _virarDona(false); return; }
+  await new Promise(res=>{
+    window._janelaContinuar = ()=>{ const el = document.getElementById('janelaTela'); if(el) el.remove(); _virarDona(true); res(); };
+    _telaJanela('<div style="font-size:60px;line-height:1">⚠️</div>'
+      + '<h2 style="margin:10px 0 8px;font-size:1.6rem">O gestor JÁ ESTÁ ABERTO</h2>'
+      + '<p style="font-size:1.1rem;margin:0 0 6px">Ele está aberto em <strong>outra janela</strong> deste computador.</p>'
+      + '<p style="font-size:1.05rem;margin:0 0 18px">Duas janelas juntas apagam vendas uma da outra. Use só uma.</p>'
+      + '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">'
+      + '<button class="btn btn-ghost" onclick="window.close()">Fechar esta (usar a outra)</button>'
+      + '<button class="btn btn-primary" onclick="_janelaContinuar()">Usar ESTA (a outra para)</button></div>'
+      + '<p style="font-size:.85rem;color:#6d645b;margin:14px 0 0">Versão '+APP_VERSAO+'</p>');
+  });
+}
+
+/* ---------------- Recuperar vendas perdidas (2.6.5) ----------------
+   Procura nas cópias automáticas (e num backup .json, se escolher) vendas que não estão
+   mais no sistema. Mostra a lista e só devolve com confirmação. NÃO mexe em estoque nem preço. */
+let _vendasAchadas = [];
+async function procurarVendasPerdidas(arquivo){
+  const atuais = new Set(DB.sales.map(s=>s.id));
+  const achadas = new Map();
+  const juntar = (lista, origem)=>{
+    (lista||[]).forEach(s=>{ if(s && s.id && !atuais.has(s.id) && !achadas.has(s.id)) achadas.set(s.id, {...s, _origem:origem}); });
+  };
+  const meta = await lerAutoMeta();
+  for(const e of meta){
+    try{ const info = await lerCopiaAutomatica(e.key); juntar(info.data.sales, 'cópia de '+fmtDataHoraAuto(e.at)); }catch(err){}
+  }
+  if(arquivo){
+    try{ const d = JSON.parse(await arquivo.text()); juntar(d.sales, 'arquivo '+arquivo.name); }
+    catch(err){ showToast('Não consegui ler esse arquivo.', 5000); }
+  }
+  // Uma venda apagada de propósito (Excluir venda) também some do sistema. Por isso nada volta sozinho.
+  _vendasAchadas = [...achadas.values()].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  abrirTelaVendasPerdidas();
+}
+function abrirTelaVendasPerdidas(){
+  const l = _vendasAchadas;
+  const total = l.reduce((t,s)=>t+(Number(s.total)||0),0);
+  const linhas = l.map((s,i)=>`<tr>
+      <td><input type="checkbox" class="vpSel" data-i="${i}" checked></td>
+      <td>${escapeHtml(fmtDate(s.date))}</td>
+      <td style="text-align:right;font-weight:700">${brl(s.total)}</td>
+      <td>${escapeHtml(labelFormaPagamento(s.payMethod))}</td>
+      <td class="muted" style="font-size:.85rem">${escapeHtml((s.items||[]).map(it=>(it.qty||'')+' '+(it.name||it.productName||'')).join(', ').slice(0,90))}</td>
+    </tr>`).join('');
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg" onclick="if(event.target===this) closeModal()">
+      <div class="modal" style="max-width:860px;">
+        <h3 style="margin-top:0">🔎 Vendas que sumiram do sistema</h3>
+        ${l.length ? `<p>Achei <strong>${l.length}</strong> venda(s), total <strong>${brl(total)}</strong>. Elas estão nas cópias automáticas, mas não estão mais nas vendas.</p>
+        <p class="small-note">Motivo mais comum: o gestor estava aberto em 2 janelas e uma gravou por cima da outra. Atenção: se você excluiu alguma venda de propósito, desmarque ela.<br>Devolver as vendas <strong>não mexe no estoque nem no preço</strong>.</p>
+        <div style="overflow:auto;max-height:50vh"><table><thead><tr><th></th><th>Data e hora</th><th>Total</th><th>Pagamento</th><th>Itens</th></tr></thead><tbody>${linhas}</tbody></table></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
+          <button class="btn btn-ghost" onclick="closeModal()">Fechar</button>
+          <button class="btn btn-primary" onclick="devolverVendasPerdidas()">Devolver as marcadas</button>
+        </div>`
+        : `<p>Não achei nenhuma venda perdida nas cópias automáticas deste computador.</p>
+           <p class="small-note">Se tiver um backup .json do dia (pasta de backup ou backup baixado), escolha abaixo para procurar nele também.</p>
+           <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
+             <label class="btn btn-outline">📂 Procurar num arquivo de backup<input type="file" accept=".json,application/json" style="display:none" onchange="procurarVendasPerdidas(this.files[0])"></label>
+             <button class="btn btn-primary" onclick="closeModal()">OK</button>
+           </div>`}
+      </div>
+    </div>`;
+}
+async function devolverVendasPerdidas(){
+  const marcadas = [...document.querySelectorAll('.vpSel')].filter(c=>c.checked).map(c=>_vendasAchadas[+c.dataset.i]);
+  if(!marcadas.length){ showToast('Nenhuma venda marcada.'); return; }
+  const atuais = new Set(DB.sales.map(s=>s.id));
+  let n = 0;
+  marcadas.forEach(s=>{ if(atuais.has(s.id)) return; const v = {...s}; delete v._origem; v.recuperada = nowISO(); DB.sales.push(v); n++; });
+  DB.sales.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  await saveKey(KEYS.sales, DB.sales);
+  closeModal(); renderContent();
+  showToast('✅ '+n+' venda(s) devolvida(s) ao sistema. Estoque não foi mexido.', 6000);
+}
+
 /* ---------------- Inicialização ---------------- */
 (async function init(){
+  await garantirJanelaUnica();
   await loadAll();
   await garantirLicenca();
   fillOperatorSelect();
