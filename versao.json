@@ -1,11 +1,12 @@
 {
-  "versao": "2.6.6",
+  "versao": "2.6.8",
   "data": "2026-12-16",
   "instalador": "https://github.com/serfico21-arch/pdv/raw/main/FCostaGestor-Instalador.exe",
   "html": "https://github.com/serfico21-arch/pdv/raw/main/fcosta-gestor.html",
-  "sha256": "4020d1073a6cad24d68e740c7f9bcc9e8cad2729976659decaa4d2bf454b4a96",
+  "sha256": "fbe0ee49ca55676a5dec317679b05214133fb20d15cbae0cbe10c0de3e962436",
   "notas": [
-    "Caixa: corrigida a baixa dupla do estoque. Clicar 2 vezes em Finalizar (ou F9 + clique) não registra mais a mesma venda 2 vezes",
-    "Busca do produto no caixa: agora acha por parte do nome, sem acento e sem diferenciar maiúsculas (ex.: \"arroz\", \"feijao\", \"COCA\"). Use as setas e Enter para escolher"
+    "Cópia na internet: o gestor agora guarda uma cópia completa dos dados na internet (a cada 30 minutos quando há mudança e ao fechar o caixa). Se o computador estragar, dá para trazer tudo de volta em \"☁️ Recuperar da internet\"",
+    "Cada loja tem um código (começa com FCN-) em Cadastros > Impressora & Backup > Cópia na internet. Anote e guarde",
+    "Backup mais seguro: o gestor confere se o backup gravado na pasta abre de verdade e avisa se algum backup da pasta ficou zerado (sinal de problema no computador ou pen-drive)"
   ]
 }
