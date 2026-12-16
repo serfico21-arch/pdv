@@ -1,12 +1,10 @@
 {
-  "versao": "2.6.8",
+  "versao": "2.6.9",
   "data": "2026-12-16",
   "instalador": "https://github.com/serfico21-arch/pdv/raw/main/FCostaGestor-Instalador.exe",
   "html": "https://github.com/serfico21-arch/pdv/raw/main/fcosta-gestor.html",
-  "sha256": "fbe0ee49ca55676a5dec317679b05214133fb20d15cbae0cbe10c0de3e962436",
+  "sha256": "7489ee47925fdb677f141a269d26e823da0b46a9deaca65c00e4a0aa02423a12",
   "notas": [
-    "Cópia na internet: o gestor agora guarda uma cópia completa dos dados na internet (a cada 30 minutos quando há mudança e ao fechar o caixa). Se o computador estragar, dá para trazer tudo de volta em \"☁️ Recuperar da internet\"",
-    "Cada loja tem um código (começa com FCN-) em Cadastros > Impressora & Backup > Cópia na internet. Anote e guarde",
-    "Backup mais seguro: o gestor confere se o backup gravado na pasta abre de verdade e avisa se algum backup da pasta ficou zerado (sinal de problema no computador ou pen-drive)"
+    "Aviso \"O gestor JÁ ESTÁ ABERTO\": o botão \"Usar ESTA\" mostra \"Abrindo...\" e, se travar, recarrega sozinho. O botão \"Fechar\" explica como fechar a aba (X ou Ctrl+W) quando o navegador não deixa fechar"
   ]
 }
