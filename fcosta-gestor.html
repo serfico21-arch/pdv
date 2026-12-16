@@ -2551,6 +2551,12 @@ tr:last-child td{border-bottom:none;}
 .nf-prod-input{width:100%;}
 .nf-check{display:flex; gap:8px; align-items:center; margin-top:14px; font-size:14px;}
 .small-note{font-size:12px; color:#8b8270; margin-top:10px; line-height:1.5;}
+.sug-prod{position:absolute; left:0; right:0; top:100%; z-index:50; background:#fff; border:1.5px solid var(--linha); border-radius:10px; box-shadow:0 8px 24px rgba(0,0,0,.15); max-height:320px; overflow-y:auto; margin-top:4px;}
+.sug-prod:empty{display:none;}
+.sug-prod .sug-item{display:flex; justify-content:space-between; gap:10px; padding:10px 14px; cursor:pointer; font-size:15px; border-bottom:1px solid var(--linha);}
+.sug-prod .sug-item:last-child{border-bottom:none;}
+.sug-prod .sug-item.ativo, .sug-prod .sug-item:hover{background:var(--creme);}
+.sug-prod .sug-item small{color:#777; white-space:nowrap;}
 .scan-feedback{margin-top:8px; padding:9px 13px; border-radius:9px; font-size:13.5px; display:none; align-items:center; gap:8px; flex-wrap:wrap;}
 .scan-feedback.show{display:flex;}
 .scan-feedback.found{background:rgba(31,152,102,0.12); border:1px solid rgba(31,152,102,0.35); color:var(--verde-800);}
@@ -3393,13 +3399,11 @@ function renderVendaScreen(){
           <div class="prod-photo-preview" id="vendaFotoPreview" style="width:52px;height:52px;flex-shrink:0;">
             <span style="font-size:20px;">📦</span>
           </div>
-          <div class="field" style="margin-bottom:0; flex:1;">
-            <label>🔎 Leitura do item (bipe o código ou digite o nome)</label>
-            <input list="produtoDatalist" id="inputProduto" autocomplete="off" placeholder="Ex: Arroz 5kg"
-              oninput="onProdutoDigitado()" onkeydown="if(event.key==='Enter'){event.preventDefault(); adicionarItemVenda();}">
-            <datalist id="produtoDatalist">
-              ${DB.products.map(p=>`<option value="${escapeHtml(p.name)}">`).join('')}
-            </datalist>
+          <div class="field" style="margin-bottom:0; flex:1; position:relative;">
+            <label>🔎 Leitura do item (bipe o código ou digite parte do nome)</label>
+            <input id="inputProduto" autocomplete="off" placeholder="Ex: arroz"
+              oninput="onProdutoDigitado()" onkeydown="teclaBuscaProduto(event)" onblur="setTimeout(fecharSugestoesProduto,200)">
+            <div id="sugProduto" class="sug-prod"></div>
           </div>
           <button class="btn btn-outline" onclick="openCameraScan()" title="Ler com a câmera">📷</button>
         </div>
@@ -3453,13 +3457,78 @@ async function reimprimirUltima(){
   abrirPreviewCupom(last);
 }
 let selectedProductId = null;
+// Busca (2.6.6): acha por parte do nome, sem acento e sem diferenciar maiúsculas
 function buscarProdutoPorTexto(val){
   if(!val) return null;
-  return DB.products.find(p=>p.barcode && p.barcode===val) || DB.products.find(p=>p.name===val);
+  const exato = DB.products.find(p=>p.barcode && p.barcode===val) || DB.products.find(p=>p.name===val);
+  if(exato) return exato;
+  const n = normalizarBusca(val).trim();
+  if(!n) return null;
+  const mesmoNome = DB.products.filter(p=>normalizarBusca(p.name).trim()===n);
+  if(mesmoNome.length===1) return mesmoNome[0];
+  const lista = sugestoesProduto(val, 2);
+  return lista.length===1 ? lista[0] : null;
 }
-function onProdutoDigitado(){
+function sugestoesProduto(val, limite){
+  const n = normalizarBusca(val).trim();
+  if(!n) return [];
+  const palavras = n.split(/\s+/).filter(Boolean);
+  const achados = [];
+  DB.products.forEach(p=>{
+    const nome = normalizarBusca(p.name);
+    const tudo = nome+' '+normalizarBusca(p.brand||'')+' '+String(p.barcode||'');
+    if(!palavras.every(w=>tudo.includes(w))) return;
+    const nota = nome.startsWith(n) ? 0 : (nome.split(/\s+/).some(w=>w.startsWith(palavras[0])) ? 1 : 2);
+    achados.push({p, nota, nome});
+  });
+  achados.sort((a,b)=>a.nota-b.nota || a.nome.localeCompare(b.nome));
+  return achados.slice(0, limite||10).map(a=>a.p);
+}
+let _sugLista = [], _sugAtivo = 0;
+function mostrarSugestoesProduto(val){
+  const box = document.getElementById('sugProduto');
+  if(!box) return;
+  _sugLista = (val && !/^\d{6,}$/.test(val)) ? sugestoesProduto(val, 10) : [];
+  _sugAtivo = 0;
+  box.innerHTML = _sugLista.map((p,i)=>`<div class="sug-item${i===0?' ativo':''}" onmousedown="event.preventDefault(); escolherSugestaoProduto(${i})">
+    <span>${escapeHtml(p.name)}</span><small>${escapeHtml(precoTxt(p))} · est. ${p.semEstoque?'—':p.stock}</small></div>`).join('');
+}
+function fecharSugestoesProduto(){
+  _sugLista = []; _sugAtivo = 0;
+  const box = document.getElementById('sugProduto');
+  if(box) box.innerHTML = '';
+}
+function escolherSugestaoProduto(i){
+  const p = _sugLista[i];
+  if(!p) return;
+  const el = document.getElementById('inputProduto');
+  el.value = p.name;
+  fecharSugestoesProduto();
+  selectedProductId = p.id;
+  onProdutoDigitado(true);
+  el.focus();
+}
+function teclaBuscaProduto(e){
+  if(e.key==='ArrowDown' || e.key==='ArrowUp'){
+    if(!_sugLista.length) return;
+    e.preventDefault();
+    _sugAtivo = (_sugAtivo + (e.key==='ArrowDown'?1:-1) + _sugLista.length) % _sugLista.length;
+    document.querySelectorAll('#sugProduto .sug-item').forEach((d,i)=>d.classList.toggle('ativo', i===_sugAtivo));
+    const at = document.querySelectorAll('#sugProduto .sug-item')[_sugAtivo]; if(at) at.scrollIntoView({block:'nearest'});
+    return;
+  }
+  if(e.key==='Escape' && _sugLista.length){ e.preventDefault(); e.stopPropagation(); fecharSugestoesProduto(); return; }
+  if(e.key==='Enter'){
+    e.preventDefault();
+    // Com a lista aberta e o produto ainda não escolhido: o Enter escolhe o produto marcado
+    if(_sugLista.length && !selectedProductId){ escolherSugestaoProduto(_sugAtivo); return; }
+    adicionarItemVenda();
+  }
+}
+function onProdutoDigitado(jaEscolhido){
   const val = document.getElementById('inputProduto').value.trim();
-  const p = buscarProdutoPorTexto(val);
+  const p = (jaEscolhido && selectedProductId) ? DB.products.find(x=>x.id===selectedProductId) : buscarProdutoPorTexto(val);
+  if(!jaEscolhido){ if(p && (p.barcode===val || p.name===val)) fecharSugestoesProduto(); else mostrarSugestoesProduto(val); }
   const qtdInput = document.getElementById('inputQtd');
   const fotoBox = document.getElementById('vendaFotoPreview');
   const fb = document.getElementById('scanFeedback');
@@ -3484,7 +3553,7 @@ function onProdutoDigitado(){
     selectedProductId = null;
     if(fotoBox) fotoBox.innerHTML = '<span style="font-size:20px;">📦</span>';
     if(fb){
-      if(val){
+      if(val && !_sugLista.length){
         fb.className = 'scan-feedback show notfound';
         fb.innerHTML = `<span class="sf-code">${escapeHtml(val)}</span> <span>produto não encontrado</span>`;
       }else{
@@ -3542,6 +3611,7 @@ function limparFormularioVenda(){
   if(subEl) subEl.textContent = brl(0);
   if(fotoBox) fotoBox.innerHTML = '<span style="font-size:20px;">📦</span>';
   if(fb){ fb.className = 'scan-feedback'; fb.innerHTML = ''; }
+  fecharSugestoesProduto();
   if(prodEl) prodEl.focus();
 }
 function editarItemCarrinho(lineId){
@@ -3777,7 +3847,16 @@ function focusScanInput(){
   const el = document.getElementById('inputProduto');
   if(el) setTimeout(()=>el.focus(), 50);
 }
+// 2.6.6: trava contra venda dupla (duplo clique, F9 + clique, Enter do leitor no botão).
+// Antes, enquanto a venda gravava, um 2º clique registrava a MESMA venda de novo e baixava o estoque 2 vezes.
+let _finalizandoVenda = false;
 async function finalizarVenda(){
+  if(_finalizandoVenda) return;
+  _finalizandoVenda = true;
+  try{ await finalizarVendaAgora(); }
+  finally{ _finalizandoVenda = false; }
+}
+async function finalizarVendaAgora(){
   const session = getOpenSession();
   if(!session){ showToast('Abra o caixa antes de vender.'); return; }
   if(cart.length===0) return;
@@ -3827,6 +3906,7 @@ async function finalizarVenda(){
     .filter(p=>p && !p.semEstoque && p.stock<=(p.minStock||0));
   const sale = { id:uid(), date:nowISO(), operator:operatorName, items:cart.map(i=>({...i})), total, payMethod, sessionId:session.id, clientId: cliente?cliente.id:null, clientName: cliente?cliente.name:null, valorRecebido, troco, mistoBreakdown };
   DB.sales.push(sale);
+  cart = []; // esvazia já: a venda está registrada e não pode ser feita de novo
   const saveOps = [saveKey(KEYS.products, DB.products), saveKey(KEYS.movements, DB.movements), saveKey(KEYS.sales, DB.sales)];
   if(cliente){ cliente.saldoDevedor = (cliente.saldoDevedor||0) + total; saveOps.push(saveKey(KEYS.clients, DB.clients)); }
   await Promise.all(saveOps);
@@ -3836,8 +3916,7 @@ async function finalizarVenda(){
   }
   selectedClientId = '';
   payMethod = 'dinheiro';
-  await imprimirRecibo(sale);
-  cart = [];
+  try{ await imprimirRecibo(sale); }catch(e){ console.error('Recibo:', e); }
   renderContent();
   if(DB.settings.autoPrint!==false){
     abrirPreviewCupom(sale);
@@ -4232,8 +4311,10 @@ function onMovBuscaChange(){
   if(!val) return;
   const byBarcode = DB.products.find(p=>p.barcode===val);
   const byName = DB.products.find(p=>p.name===val);
-  const target = byBarcode || byName;
+  const target = byBarcode || byName || buscarProdutoPorTexto(val);
   if(target){ sel.value = target.id; movAtualizarUnidade(); return; }
+  const parecidos = sugestoesProduto(val, 50);
+  if(parecidos.length){ sel.value = parecidos[0].id; movAtualizarUnidade(); showToast('Achei '+parecidos.length+' produto(s) com "'+val+'". Marquei: '+parecidos[0].name+'. Confira na lista abaixo.', 6000); return; }
   const confirmou = confirm('Item não cadastrado: "'+val+'".\n\nDeseja cadastrar esse produto agora?');
   if(confirmou){
     const ehCodigoBarras = /^[0-9]{4,}$/.test(val);
@@ -5747,7 +5828,14 @@ function adicionarItemEdicaoVenda(){
   else edicaoVendaItens.push({productId:p.id, name:p.name, price:precoKg(p), cost:+((p.cost||0)*fatorKg(p)).toFixed(4), qty, saleType:p.saleType||'unidade'});
   renderEdicaoItensVendaModal();
 }
+let _salvandoEdicaoVenda = false;
 async function salvarEdicaoItensVenda(){
+  if(_salvandoEdicaoVenda) return;
+  _salvandoEdicaoVenda = true;
+  try{ await salvarEdicaoItensVendaAgora(); }
+  finally{ _salvandoEdicaoVenda = false; }
+}
+async function salvarEdicaoItensVendaAgora(){
   const s = DB.sales.find(x=>x.id===edicaoVendaId);
   if(!s){ showToast('Venda não encontrada.'); return; }
   if(edicaoVendaItens.length===0){ showToast('A venda precisa ter pelo menos um item. Para apagar a venda inteira, use "Excluir".'); return; }
@@ -8005,7 +8093,7 @@ async function iniciarBackupAutomatico(){
 /* ================================================================
    ATUALIZAÇÕES — verifica no GitHub se existe versão mais nova
    ================================================================ */
-const APP_VERSAO = '2.6.5';
+const APP_VERSAO = '2.6.6';
 const URL_VERSAO = 'https://raw.githubusercontent.com/serfico21-arch/pdv/main/versao.json';
 const URL_REPO_OK = 'https://github.com/serfico21-arch/pdv/';
 let _upd = { checando:false, ultima:null, info:null, erro:null, avisou:false };
