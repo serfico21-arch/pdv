@@ -7904,6 +7904,7 @@ function fazerBackupAutomatico(forcar){
     try{
       const txt = await gravarSnapshot(['auto','dia']);
       await escreverNaPasta(txt, todayISODate());
+      if(_autoStatus.pasta!=='ok') baixarBackupDoDiaSemPasta(txt);   // 2.7.0: sem pasta ativa, salva 1x por dia em Downloads
       if(_autoVersao===versao) _autoSujo = false;
       _autoStatus.ultimoEm = Date.now(); _autoStatus.erro = null;
     }catch(e){
@@ -7952,7 +7953,7 @@ function renderAutoBackupBox(){
     pastaHtml = `<div class="small-note" style="color:var(--vermelho)">📁 Não consegui gravar na pasta (pode estar cheia, removida ou sem permissão).</div>
       <button class="btn btn-primary btn-sm" style="margin-top:6px;" onclick="escolherPastaBackup()">Escolher outra pasta</button>`;
   }else{
-    pastaHtml = `<div class="small-note">📁 <strong>Recomendado:</strong> escolha uma pasta do computador (ex.: crie uma pasta <span class="mono">Backup FCosta</span> em Documentos ou num pen-drive) para o sistema gravar uma cópia por dia fora do navegador.</div>
+    pastaHtml = `<div class="small-note">📁 <strong>Recomendado:</strong> escolha uma pasta do computador (o instalador já cria a pasta <span class="mono">C:\\Backup FCosta</span>; escolha ela) para o sistema gravar uma cópia por dia fora do navegador.</div>
       <button class="btn btn-primary btn-sm" style="margin-top:6px;" onclick="escolherPastaBackup()">📁 Escolher pasta de backup</button>`;
   }
   return `
@@ -7991,6 +7992,67 @@ async function reativarPastaBackup(){
     else showToast('Permissão negada.');
   }catch(e){ console.error(e); showToast('Não foi possível reativar a pasta. Escolha-a novamente.'); }
   atualizarUIAutoBackup();
+}
+
+/* ---- 2.7.0: pasta de backup automática ----
+   - O instalador cria a pasta C:\Backup FCosta.
+   - Ao abrir, se a pasta ainda não foi escolhida, o gestor pede (uma vez só; depois grava sozinho).
+   - Se o navegador pedir permissão de novo, o gestor pede sozinho no 1º clique do dia.
+   - Enquanto não houver pasta ativa, salva 1 backup por dia na pasta Downloads. */
+const K_PASTA_DOWNLOAD = 'pc_backup_download_dia';
+function baixarBackupDoDiaSemPasta(txt){
+  try{
+    const hoje = todayISODate();
+    if(localStorage.getItem(K_PASTA_DOWNLOAD)===hoje) return;
+    if(!txt || txt.length<20 || !temDadosNoDB()) return;
+    const blob = new Blob([txt], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'backup-auto-fcosta-'+hoje+'.json';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(()=>URL.revokeObjectURL(url), 60000);
+    localStorage.setItem(K_PASTA_DOWNLOAD, hoje);
+    showToast('💾 Backup de hoje salvo na pasta Downloads. Para salvar sozinho numa pasta própria, escolha a pasta de backup.', 7000);
+  }catch(e){ console.error('Backup em Downloads falhou', e); }
+}
+function iniciarPastaAutomatica(){
+  if(!window.showDirectoryPicker) return;
+  if(_autoStatus.pasta==='permissao'){
+    // a permissão do navegador precisa de um clique: pede sozinho no 1º clique ou tecla
+    const pedir = async ()=>{
+      document.removeEventListener('pointerdown', pedir, true);
+      document.removeEventListener('keydown', pedir, true);
+      try{
+        const r = await _dirHandle.requestPermission({mode:'readwrite'});
+        if(r==='granted'){ _autoStatus.pasta='ok'; await fazerBackupAutomatico(true); showToast('✅ Pasta de backup ativa: '+(_dirHandle.name||''), 4000); }
+      }catch(e){ console.error(e); }
+      atualizarUIAutoBackup();
+    };
+    document.addEventListener('pointerdown', pedir, true);
+    document.addEventListener('keydown', pedir, true);
+  }else if(_autoStatus.pasta==='nenhuma'){
+    setTimeout(()=>oferecerPastaBackup(0), 4000);
+  }
+}
+function oferecerPastaBackup(tentativa){
+  if(_autoStatus.pasta!=='nenhuma') return;
+  if(document.getElementById('licTela') || document.querySelector('#modalRoot .modal-bg')){
+    if(tentativa<300) setTimeout(()=>oferecerPastaBackup(tentativa+1), 2000);
+    return;
+  }
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg"><div class="modal" style="max-width:560px;">
+      <h3>📁 Escolha a pasta do backup automático</h3>
+      <p>Faça isso <strong>uma vez só</strong>. Depois o gestor grava o backup sozinho nessa pasta, todo dia.</p>
+      <div class="small-note" style="margin-bottom:12px;">
+        Na janela que vai abrir, clique em <strong>Este Computador</strong> &gt; <strong>Disco (C:)</strong> &gt; <strong>Backup FCosta</strong> e depois em <strong>Selecionar pasta</strong>. Se o navegador perguntar, clique em <strong>Permitir</strong> (ou "Permitir em todas as visitas").<br>
+        Não tem a pasta? Crie uma pasta nova com o nome <strong>Backup FCosta</strong> e escolha ela.
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" onclick="closeModal()">Depois</button>
+        <button class="btn btn-primary" onclick="closeModal(); escolherPastaBackup()">📁 Escolher pasta agora</button>
+      </div>
+    </div></div>`;
 }
 
 async function lerCopiaAutomatica(key){
@@ -8098,6 +8160,7 @@ async function iniciarBackupAutomatico(){
       _autoStatus.pasta = (await h.queryPermission({mode:'readwrite'}))==='granted' ? 'ok' : 'permissao';
     }
   }catch(e){ console.error(e); }
+  iniciarPastaAutomatica();
   setInterval(()=>fazerBackupAutomatico(false), AUTO_INTERVALO_MS);
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='hidden') fazerBackupAutomatico(false); });
   window.addEventListener('pagehide', ()=>{ fazerBackupAutomatico(false); });
@@ -8451,7 +8514,7 @@ async function nuvemAdminListar(){
 /* ================================================================
    ATUALIZAÇÕES — verifica no GitHub se existe versão mais nova
    ================================================================ */
-const APP_VERSAO = '2.6.9';
+const APP_VERSAO = '2.7.0';
 const URL_VERSAO = 'https://raw.githubusercontent.com/serfico21-arch/pdv/main/versao.json';
 const URL_REPO_OK = 'https://github.com/serfico21-arch/pdv/';
 let _upd = { checando:false, ultima:null, info:null, erro:null, avisou:false };
