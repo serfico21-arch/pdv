@@ -1,1 +1,3 @@
-Backup mais seguro: o gestor confere se o backup gravado na pasta abre de verdade e avisa se algum backup da pasta ficou zerado (sinal de problema no computador)
+Cópia na internet: o gestor agora guarda uma cópia completa dos dados na internet (a cada 30 minutos quando há mudança e ao fechar o caixa). Se o computador estragar, dá para trazer tudo de volta em "☁️ Recuperar da internet"
+Cada loja tem um código (começa com FCN-) em Cadastros > Impressora & Backup > Cópia na internet. Anote e guarde
+Backup mais seguro: o gestor confere se o backup gravado na pasta abre de verdade e avisa se algum backup da pasta ficou zerado (sinal de problema no computador ou pen-drive)

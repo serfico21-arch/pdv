@@ -2637,6 +2637,7 @@ tr:last-child td{border-bottom:none;}
         <span class="lock-badge" id="updBadge" style="display:none; cursor:pointer; background:rgba(217,164,65,0.35); color:#fff3d1;" onclick="abrirModalAtualizacao()" title="Clique para ver a atualização"></span>
         <span class="lock-badge" id="licBadge" style="display:none; cursor:pointer; background:rgba(217,164,65,0.35); color:#fff3d1;" onclick="abrirModalLicenca()" title="Clique para ver a licença"></span>
         <span class="lock-badge" id="autoBackupBadge" style="display:none;" title="Cópia automática de segurança dos dados"></span>
+        <span class="lock-badge" id="nuvemBadge" style="display:none; cursor:pointer;" onclick="abrirCardNuvem()" title="Cópia de segurança na internet"></span>
         <span class="lock-badge" id="lockIndicator">🔒 Área protegida bloqueada</span>
         <button class="btn btn-ghost btn-sm" id="btnFullscreen" style="color:#fff;border-color:rgba(255,255,255,0.3);" onclick="toggleFullscreen()" title="Tela cheia (F2)">⛶ Tela Cheia</button>
         <button class="btn btn-ghost btn-sm" style="color:#fff;border-color:rgba(255,255,255,0.3);" onclick="abrirManualAjuda()">❓ Ajuda</button>
@@ -5153,6 +5154,7 @@ async function fecharCaixa(esperado){
   showToast(diferenca===0 ? '✅ Caixa fechado, sem diferenças.' : `Caixa fechado. Diferença: ${brl(diferenca)}`);
   renderContent();
   abrirLembreteBackupFimDia();
+  setTimeout(()=>enviarNuvem(true), 1500);   // 2.6.8: cópia na internet ao fechar o caixa
 }
 function abrirLembreteBackupFimDia(){
   document.getElementById('modalRoot').innerHTML = `
@@ -7705,6 +7707,11 @@ function renderConfigCad(){
     <div class="desc">Protege seus dados contra queda de energia e desligamento do computador: não precisa lembrar de fazer backup.</div>
     <div id="autoBackupBox">${renderAutoBackupBox()}</div>
   </div>
+  <div class="card" id="cardNuvem" style="border:2px solid #2f6b3a;">
+    <h2>☁️ Cópia na internet</h2>
+    <div class="desc">Protege seus dados até se o computador estragar: uma cópia fica guardada na internet.</div>
+    <div id="nuvemBox">${renderNuvemBox()}</div>
+  </div>
   <div class="card">
     <h2>Backup dos Dados (JSON)</h2>
     <div class="desc">Salve um arquivo com TODOS os dados do sistema (produtos, vendas, estoque, financeiro, fornecedores, clientes) para guardar em segurança ou transferir para outro computador. Este é o formato recomendado para restaurar aqui no próprio sistema.</div>
@@ -8119,9 +8126,332 @@ async function iniciarBackupAutomatico(){
 }
 
 /* ================================================================
+   2.6.8 — CÓPIA NA INTERNET (nuvem)
+   ----------------------------------------------------------------
+   - Além das cópias no computador, o gestor manda uma cópia completa
+     (comprimida) para o banco da FCosta na internet: a cada 30 min se
+     houve mudança, ao fechar o caixa e ao abrir no dia.
+   - Cada loja tem um CÓDIGO secreto (FCN-...). Só quem tem o código
+     (ou o administrador FCosta, com a senha dele) consegue trazer a cópia.
+   - Ficam guardadas 2 cópias: a mais nova e a do dia anterior. Se a nova
+     vier com bem menos dados, a boa é guardada como "anterior".
+   - Recuperar NUNCA apaga nada sem perguntar e guarda antes uma cópia
+     "Antes de restaurar" dos dados atuais.
+   ================================================================ */
+const NUVEM_URL = 'https://avvhnajfczdedlydkcrb.supabase.co/rest/v1/rpc/';
+const NUVEM_KEY = 'sb_publishable_y3y3sLLFrm5HrXDa2ttGTA_dl8vouP7';
+const NUVEM_PARTE = 1500000;               // tamanho de cada parte (caracteres)
+const NUVEM_INTERVALO_MS = 30*60*1000;     // no máximo 1 envio a cada 30 min (fora fechar caixa / botão)
+const K_NUVEM = { chave:'pc_nuvem_chave', hash:'pc_nuvem_hash', ultimo:'pc_nuvem_ultimo', novo:'pc_nuvem_instalacao_nova' };
+let _nuvem = { chave:'', enviando:false, ultimoEm:0, erro:null, versaoEnviada:-1, progresso:'' };
+
+async function nuvemRpc(fn, corpo){
+  const r = await fetch(NUVEM_URL+fn, { method:'POST', headers:{ apikey:NUVEM_KEY, 'Content-Type':'application/json' }, body:JSON.stringify(corpo) });
+  const txt = await r.text();
+  if(!r.ok){
+    let msg = txt; try{ const j = JSON.parse(txt); msg = j.message || j.hint || txt; }catch(e){}
+    throw new Error(msg || ('erro '+r.status));
+  }
+  return txt ? JSON.parse(txt) : null;
+}
+function nuvemNovoCodigo(){
+  const al = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = new Uint8Array(20);
+  crypto.getRandomValues(r);
+  let s = 'FCN';
+  for(let i=0;i<20;i++){ if(i%4===0) s += '-'; s += al[r[i]%al.length]; }
+  return s;
+}
+function nuvemLimparCodigo(c){
+  c = String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  if(c.startsWith('FCN')) c = c.slice(3);
+  if(c.length!==20) return '';
+  return 'FCN-'+c.match(/.{4}/g).join('-');
+}
+async function nuvemGuardarCodigo(c){
+  _nuvem.chave = c;
+  try{ localStorage.setItem(K_NUVEM.chave, JSON.stringify(c)); }catch(e){}
+  try{ await idbSet(K_NUVEM.chave, JSON.stringify(c)); }catch(e){}
+  if(DB.settings && DB.settings.nuvemChave !== c){ DB.settings.nuvemChave = c; try{ await saveKey(KEYS.settings, DB.settings); }catch(e){} }
+}
+async function nuvemCarregarCodigo(){
+  let c = await loadKey(K_NUVEM.chave, '');
+  if(!c && DB.settings && DB.settings.nuvemChave) c = DB.settings.nuvemChave;
+  c = nuvemLimparCodigo(c);
+  if(c){ _nuvem.chave = c; if(DB.settings && DB.settings.nuvemChave!==c && temDadosNoDB()) await nuvemGuardarCodigo(c); }
+  _nuvem.ultimoEm = Number(localStorage.getItem(K_NUVEM.ultimo)||0) || 0;
+  return c;
+}
+async function nuvemGarantirCodigo(){
+  if(_nuvem.chave) return _nuvem.chave;
+  await nuvemGuardarCodigo(nuvemNovoCodigo());
+  return _nuvem.chave;
+}
+function nuvemBytesParaB64(u8){
+  let s = '';
+  for(let i=0;i<u8.length;i+=0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i+0x8000));
+  return btoa(s);
+}
+function nuvemB64ParaBytes(b64){
+  const bin = atob(b64), u = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+async function nuvemHash(txt){
+  try{
+    const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(txt));
+    return Array.from(new Uint8Array(d)).map(b=>b.toString(16).padStart(2,'0')).join('');
+  }catch(e){ return ''; }
+}
+function nuvemPodeEnviar(){
+  if(_nuvem.enviando) return false;
+  if(typeof _janelaPausada!=='undefined' && _janelaPausada) return false;   // outra janela é a que vale
+  if(_autoPausado) return false;                                          // aguardando decisão sobre perda de dados
+  if(!temDadosNoDB()) return false;                                       // nunca manda cópia vazia
+  return true;
+}
+/* forcar=true: fechar caixa / botão "Enviar agora" */
+async function enviarNuvem(forcar){
+  if(!nuvemPodeEnviar()) return false;
+  if(!forcar){
+    if(_nuvem.versaoEnviada===_autoVersao) return false;
+    if(Date.now() - _nuvem.ultimoEm < NUVEM_INTERVALO_MS) return false;
+  }
+  if(navigator.onLine===false){ _nuvem.erro = 'Sem internet agora. Tento de novo depois.'; atualizarUINuvem(); return false; }
+  _nuvem.enviando = true; _nuvem.erro = null; _nuvem.progresso = 'preparando...'; atualizarUINuvem();
+  const versao = _autoVersao;
+  try{
+    const chave = await nuvemGarantirCodigo();
+    const obj = montarBackupJSON();
+    const txt = JSON.stringify(obj);
+    const v = validarBackup(JSON.parse(txt));
+    if(!v.ok) throw new Error(v.erro);
+    const hash = await nuvemHash(txt);
+    if(!forcar && hash && hash===localStorage.getItem(K_NUVEM.hash)){
+      _nuvem.versaoEnviada = versao; return false;     // nada mudou desde o último envio
+    }
+    const pac = await empacotarTexto(txt);
+    const bytes = pac.fmt==='gz' ? new Uint8Array(pac.data) : new TextEncoder().encode(txt);
+    const b64 = nuvemBytesParaB64(bytes);
+    const partes = Math.max(1, Math.ceil(b64.length/NUVEM_PARTE));
+    const envio = 'E'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+    for(let n=0;n<partes;n++){
+      _nuvem.progresso = 'enviando '+(n+1)+' de '+partes+'...'; atualizarUINuvem();
+      const corpo = { p_chave:chave, p_envio:envio, p_n:n, p_dados:b64.slice(n*NUVEM_PARTE, (n+1)*NUVEM_PARTE) };
+      let ok = false, ultErro;
+      for(let t=1;t<=3 && !ok;t++){
+        try{ await nuvemRpc('gestor_nuvem_parte', corpo); ok = true; }
+        catch(e){ ultErro = e; await new Promise(r=>setTimeout(r, 1500*t)); }
+      }
+      if(!ok) throw ultErro;
+    }
+    const resumo = Object.assign({}, v.resumo, { fmt:pac.fmt, bytes:txt.length });
+    await nuvemRpc('gestor_nuvem_concluir', { p_chave:chave, p_envio:envio, p_partes:partes, p_tamanho:bytes.length,
+      p_resumo:resumo, p_versao:APP_VERSAO, p_lic:(typeof _lic!=='undefined' && _lic.id)||'', p_loja:(DB.settings&&DB.settings.storeName)||'' });
+    _nuvem.ultimoEm = Date.now(); _nuvem.versaoEnviada = versao;
+    try{ localStorage.setItem(K_NUVEM.ultimo, String(_nuvem.ultimoEm)); if(hash) localStorage.setItem(K_NUVEM.hash, hash); }catch(e){}
+    return true;
+  }catch(e){
+    console.error('Cópia na internet falhou', e);
+    _nuvem.erro = 'Não consegui mandar a cópia para a internet ('+String(e&&e.message||e)+'). Tento de novo depois.';
+    _nuvem.ultimoEm = Math.max(_nuvem.ultimoEm, Date.now() - NUVEM_INTERVALO_MS + 5*60*1000); // nova tentativa em ~5 min
+    return false;
+  }finally{
+    _nuvem.enviando = false; _nuvem.progresso = ''; atualizarUINuvem();
+  }
+}
+async function iniciarNuvem(){
+  await nuvemCarregarCodigo();
+  if(temDadosNoDB()) await nuvemGarantirCodigo();
+  setInterval(()=>enviarNuvem(false), 5*60*1000);
+  window.addEventListener('online', ()=>setTimeout(()=>enviarNuvem(false), 20000));
+  // 1º envio do dia, 1 minuto depois de abrir
+  const ult = _nuvem.ultimoEm ? toLocalDateStr(new Date(_nuvem.ultimoEm)) : '';
+  if(ult !== todayISODate()) setTimeout(()=>enviarNuvem(true), 60000);
+  atualizarUINuvem();
+  // abriu SEM DADOS e sem cópia no computador? oferece trazer da internet
+  setTimeout(()=>{
+    if(!temDadosNoDB() && !_autoMetaCache.length && localStorage.getItem(K_NUVEM.novo)!=='1') oferecerNuvemNaAbertura();
+  }, 3000);
+}
+function oferecerNuvemNaAbertura(tentativa){
+  if(temDadosNoDB()) return;
+  if(document.querySelector('#modalRoot .modal-bg')){ if((tentativa||0)<120) setTimeout(()=>oferecerNuvemNaAbertura((tentativa||0)+1), 1000); return; }
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg"><div class="modal" style="max-width:520px;">
+      <h3>☁️ O gestor abriu sem dados</h3>
+      <p>Se este computador já tinha o gestor com produtos e vendas, dá para <strong>trazer tudo de volta da internet</strong>.</p>
+      <p class="muted">Você vai precisar do <strong>código da loja</strong> (começa com FCN-), ou peça ajuda ao administrador FCosta.</p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" onclick="try{localStorage.setItem('${K_NUVEM.novo}','1')}catch(e){}; closeModal()">É uma instalação nova</button>
+        <button class="btn btn-primary" onclick="abrirRecuperarNuvem()">☁️ Recuperar da internet</button>
+      </div>
+    </div></div>`;
+}
+function atualizarUINuvem(){
+  const b = document.getElementById('nuvemBadge');
+  if(b){
+    if(_nuvem.enviando){ b.style.display='inline-flex'; b.style.background=''; b.style.color=''; b.textContent='☁️ Enviando cópia...'; }
+    else if(_nuvem.erro){ b.style.display='inline-flex'; b.style.background='rgba(178,64,47,0.3)'; b.style.color='#ffb3a3'; b.textContent='☁️ Internet: falhou'; }
+    else if(_nuvem.ultimoEm){ b.style.display='inline-flex'; b.style.background=''; b.style.color=''; const d = new Date(_nuvem.ultimoEm); b.textContent='☁️ Internet '+(toLocalDateStr(d)===todayISODate() ? '' : d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' ')+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); }
+    else b.style.display='none';
+  }
+  const box = document.getElementById('nuvemBox');
+  if(box) box.innerHTML = renderNuvemBox();
+}
+function renderNuvemBox(){
+  return `
+    <div class="small-note" style="margin-bottom:8px;">
+      Além do computador, o gestor guarda <strong>uma cópia completa na internet</strong> (a cada 30 minutos quando há mudança e ao fechar o caixa).
+      Se o computador estragar ou o navegador for limpo, dá para trazer tudo de volta.
+    </div>
+    <div class="small-note">
+      ${_nuvem.enviando ? '⏳ <strong>Enviando cópia</strong> '+escapeHtml(_nuvem.progresso) :
+        _nuvem.ultimoEm ? '✅ Última cópia na internet: <strong>'+fmtDataHoraAuto(_nuvem.ultimoEm)+'</strong>' :
+        '<strong>Ainda não foi feita nenhuma cópia na internet neste computador.</strong>'}
+      ${_nuvem.erro ? '<br><strong style="color:var(--vermelho)">'+escapeHtml(_nuvem.erro)+'</strong>' : ''}
+    </div>
+    <div style="margin:12px 0; padding:12px 14px; border:2px dashed #d9a441; border-radius:10px; background:rgba(238,214,0,0.12);">
+      <div style="font-size:13px;">🔑 <strong>Código desta loja</strong> (anote num papel e guarde; serve para recuperar em outro computador):</div>
+      <div class="mono" style="font-size:20px; font-weight:800; letter-spacing:1px; margin-top:4px;">${_nuvem.chave ? escapeHtml(_nuvem.chave) : '(criado na 1ª cópia)'}</div>
+      ${_nuvem.chave ? `<button class="btn btn-ghost btn-sm" style="margin-top:6px;" onclick="navigator.clipboard.writeText('${_nuvem.chave}').then(()=>showToast('Código copiado.'))">📋 Copiar código</button>` : ''}
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <button class="btn btn-outline btn-sm" ${_nuvem.enviando?'disabled':''} onclick="enviarNuvem(true).then(ok=>showToast(ok?'✅ Cópia enviada para a internet.':(_nuvem.erro||'Nada novo para enviar.'), 6000))">☁️ Enviar cópia agora</button>
+      <button class="btn btn-primary btn-sm" onclick="abrirRecuperarNuvem()">☁️ Recuperar da internet</button>
+      <button class="btn btn-ghost btn-sm" onclick="abrirAdminNuvem()">🔐 Administrador</button>
+    </div>`;
+}
+function abrirCardNuvem(){
+  if(document.querySelector('#modalRoot .modal-bg')) return;
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg" onclick="if(event.target===this) closeModal()"><div class="modal" style="max-width:600px;">
+      <h3>☁️ Cópia na internet</h3>
+      <div id="nuvemBox">${renderNuvemBox()}</div>
+      <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal()">Fechar</button></div>
+    </div></div>`;
+}
+function nuvemResumoTxt(r){
+  if(!r) return '';
+  return (r.produtos||0)+' produto(s), '+(r.vendas||0)+' venda(s), '+(r.clientes||0)+' cliente(s), '+(r.movimentos||0)+' mov. de estoque';
+}
+function nuvemDataTxt(iso){ return iso ? fmtDataHoraAuto(new Date(iso).getTime()) : ''; }
+function abrirRecuperarNuvem(){
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg"><div class="modal" style="max-width:600px;">
+      <h3>☁️ Recuperar da internet</h3>
+      <p class="muted">Digite o <strong>código da loja</strong> (começa com FCN-). Se este computador já tem um código, ele aparece preenchido.</p>
+      <input id="nuvemCodigoIn" class="mono" style="width:100%; font-size:18px; padding:10px; text-transform:uppercase;" placeholder="FCN-XXXX-XXXX-XXXX-XXXX-XXXX" value="${escapeHtml(_nuvem.chave||'')}">
+      <div style="margin-top:10px;"><button class="btn btn-primary" onclick="nuvemProcurar()">🔎 Procurar cópias</button></div>
+      <div id="nuvemLista" style="margin-top:14px;"></div>
+      <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal()">Fechar</button></div>
+    </div></div>`;
+}
+async function nuvemProcurar(){
+  const box = document.getElementById('nuvemLista');
+  const c = nuvemLimparCodigo(document.getElementById('nuvemCodigoIn').value);
+  if(!c){ box.innerHTML = '<div style="color:var(--vermelho)">Código incompleto. Ele tem FCN- e mais 20 letras/números.</div>'; return; }
+  box.innerHTML = '⏳ Procurando...';
+  try{
+    const lista = await nuvemRpc('gestor_nuvem_info', { p_chave:c });
+    if(!lista || !lista.length){ box.innerHTML = '<div style="color:var(--vermelho)">Nenhuma cópia encontrada com esse código. Confira o código ou fale com o administrador FCosta.</div>'; return; }
+    window._nuvemAchadas = { modo:'codigo', chave:c, lista };
+    box.innerHTML = nuvemTabelaCopias(lista, 'codigo');
+  }catch(e){ box.innerHTML = '<div style="color:var(--vermelho)">Não consegui procurar: '+escapeHtml(e.message||e)+'. Confira a internet.</div>'; }
+}
+function nuvemTabelaCopias(lista, modo){
+  const nome = { atual:'Mais nova', anterior:'Anterior' };
+  return `<div style="overflow-x:auto;"><table><thead><tr>${modo==='admin'?'<th>Loja / ID</th>':''}<th>Cópia</th><th>Data</th><th>Conteúdo</th><th></th></tr></thead><tbody>
+    ${lista.map((e,i)=>`<tr>
+      ${modo==='admin'?`<td><strong>${escapeHtml(e.loja||'(sem nome)')}</strong><br><span class="muted mono">${escapeHtml(e.lic_id||'')}</span><br><span class="muted">v${escapeHtml(e.versao_app||'')}</span></td>`:''}
+      <td>${nome[e.slot]||e.slot}</td>
+      <td>${nuvemDataTxt(e.salvo_em)}</td>
+      <td class="muted">${escapeHtml(nuvemResumoTxt(e.resumo))}</td>
+      <td style="text-align:right; white-space:nowrap;">
+        <button class="btn btn-primary btn-sm" onclick="nuvemTrazer(${i}, false)">Trazer para este computador</button>
+        <button class="btn btn-ghost btn-sm" onclick="nuvemTrazer(${i}, true)">⬇️ Baixar arquivo</button>
+      </td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+async function nuvemBaixarCopia(achadas, e, aoProgresso){
+  const partes = [];
+  for(let n=0;n<e.partes;n++){
+    aoProgresso && aoProgresso('baixando '+(n+1)+' de '+e.partes+'...');
+    let r, ultErro;
+    for(let t=1;t<=3 && r===undefined;t++){
+      try{
+        r = achadas.modo==='admin'
+          ? await nuvemRpc('gestor_nuvem_admin_ler', { p_senha:achadas.senha, p_cliente:e.cliente, p_slot:e.slot, p_n:n })
+          : await nuvemRpc('gestor_nuvem_ler', { p_chave:achadas.chave, p_slot:e.slot, p_n:n });
+      }catch(err){ ultErro = err; await new Promise(res=>setTimeout(res, 1500*t)); }
+    }
+    if(r===undefined) throw ultErro;
+    if(typeof r!=='string' || !r) throw new Error('parte '+(n+1)+' não encontrada (a cópia pode ter sido trocada agora; procure de novo)');
+    partes.push(r);
+  }
+  const bytes = nuvemB64ParaBytes(partes.join(''));
+  const fmt = (e.resumo && e.resumo.fmt) || 'gz';
+  const txt = fmt==='gz' ? await desempacotarTexto({ fmt:'gz', data:bytes.buffer }) : new TextDecoder().decode(bytes);
+  const data = JSON.parse(txt);
+  const v = validarBackup(data);
+  if(!v.ok) throw new Error(v.erro);
+  return { data, resumo:v.resumo };
+}
+async function nuvemTrazer(i, soArquivo){
+  const ach = window._nuvemAchadas; if(!ach) return;
+  const e = ach.lista[i]; if(!e) return;
+  const box = document.getElementById('nuvemLista');
+  const prog = t=>{ const p = document.getElementById('nuvemProg'); if(p) p.textContent = t; };
+  box.insertAdjacentHTML('afterbegin', '<div id="nuvemProg" style="margin-bottom:8px;">⏳ baixando...</div>');
+  let info;
+  try{ info = await nuvemBaixarCopia(ach, e, prog); }
+  catch(err){ prog('🚨 Não consegui trazer a cópia: '+(err.message||err)); return; }
+  if(soArquivo){
+    const nome = 'backup-completo-fcosta-'+(e.loja?String(e.loja).replace(/[^\w-]+/g,'-').slice(0,30)+'-':'')+String(e.salvo_em||'').slice(0,10)+'.json';
+    await baixarArquivoJSON(info.data, nome);
+    prog('✅ Arquivo baixado: '+nome+'. Para usar, abra o gestor da loja e vá em Restaurar backup.');
+    return;
+  }
+  const atual = contarDados(DB);
+  if(!confirm('Trazer a cópia da internet de '+nuvemDataTxt(e.salvo_em)+'?\n\nDados ATUAIS neste computador: '+fmtResumoDados(atual)+'\nDados da CÓPIA: '+fmtResumoDados(info.resumo)+'\n\nOs dados atuais serão substituídos (antes, o gestor guarda uma cópia "Antes de restaurar" deles). Continuar?')){
+    prog('Cancelado. Nada foi mudado.'); return;
+  }
+  // a partir de agora este computador continua mandando cópias com o mesmo código
+  if(ach.modo==='codigo') await nuvemGuardarCodigo(ach.chave);
+  else if(info.data.settings && nuvemLimparCodigo(info.data.settings.nuvemChave)) await nuvemGuardarCodigo(nuvemLimparCodigo(info.data.settings.nuvemChave));
+  closeModal();
+  await aplicarBackupNoSistema(info.data, true);
+  if(_nuvem.chave && DB.settings.nuvemChave!==_nuvem.chave){ DB.settings.nuvemChave = _nuvem.chave; await saveKey(KEYS.settings, DB.settings); }
+  try{ localStorage.removeItem(K_NUVEM.hash); }catch(err){}
+}
+function abrirAdminNuvem(){
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg"><div class="modal" style="max-width:820px;">
+      <h3>🔐 Administrador FCosta — cópias de todas as lojas</h3>
+      <p class="muted">Só para o administrador. Digite a senha (começa com ADM-).</p>
+      <input id="nuvemAdmIn" type="password" class="mono" style="width:100%; font-size:18px; padding:10px;" placeholder="ADM-XXXX-XXXX-XXXX-XXXX" value="${escapeHtml(sessionStorage.getItem('pc_nuvem_adm')||'')}">
+      <div style="margin-top:10px;"><button class="btn btn-primary" onclick="nuvemAdminListar()">Ver lojas</button></div>
+      <div id="nuvemLista" style="margin-top:14px;"></div>
+      <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal()">Fechar</button></div>
+    </div></div>`;
+}
+async function nuvemAdminListar(){
+  const box = document.getElementById('nuvemLista');
+  const senha = String(document.getElementById('nuvemAdmIn').value||'').trim().toUpperCase();
+  if(!senha){ box.innerHTML = 'Digite a senha.'; return; }
+  box.innerHTML = '⏳ Procurando...';
+  try{
+    const lista = await nuvemRpc('gestor_nuvem_admin_lista', { p_senha:senha });
+    try{ sessionStorage.setItem('pc_nuvem_adm', senha); }catch(e){}
+    if(!lista || !lista.length){ box.innerHTML = 'Ainda não há cópias de nenhuma loja.'; return; }
+    window._nuvemAchadas = { modo:'admin', senha, lista };
+    box.innerHTML = nuvemTabelaCopias(lista, 'admin');
+  }catch(e){ box.innerHTML = '<div style="color:var(--vermelho)">'+escapeHtml(e.message||e)+'</div>'; }
+}
+
+/* ================================================================
    ATUALIZAÇÕES — verifica no GitHub se existe versão mais nova
    ================================================================ */
-const APP_VERSAO = '2.6.7';
+const APP_VERSAO = '2.6.8';
 const URL_VERSAO = 'https://raw.githubusercontent.com/serfico21-arch/pdv/main/versao.json';
 const URL_REPO_OK = 'https://github.com/serfico21-arch/pdv/';
 let _upd = { checando:false, ultima:null, info:null, erro:null, avisou:false };
@@ -9033,6 +9363,7 @@ async function devolverVendasPerdidas(){
   renderNav();
   renderContent();
   iniciarBackupAutomatico();
+  iniciarNuvem();
   iniciarVerificacaoAtualizacao();
   mostrarVersaoNoTopo();
   setTimeout(()=>mostrarVersaoAtualizada(false), 1200);
