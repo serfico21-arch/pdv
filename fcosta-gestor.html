@@ -7843,6 +7843,16 @@ async function escreverNaPasta(txt, dia){
     const w = await fh.createWritable();   // grava num arquivo temporário e só troca ao fechar (não corrompe se cair a energia)
     await w.write(txt);
     await w.close();
+    // 2.6.7: confere se o arquivo gravado abre de verdade (o Windows/disco pode deixar o arquivo zerado)
+    try{
+      const lido = await (await fh.getFile()).text();
+      if(lido.length!==txt.length) throw new Error('tamanho diferente');
+      JSON.parse(lido);
+    }catch(eVer){
+      _autoStatus.pasta = 'erro';
+      avisarBackupRuim('O backup de hoje foi gravado na pasta, mas NÃO abre de volta (pode estar zerado).');
+      return;
+    }
     _autoStatus.pasta = 'ok';
     // mantém só os 14 arquivos mais recentes na pasta
     const nomes = [];
@@ -7850,6 +7860,17 @@ async function escreverNaPasta(txt, dia){
       if(/^backup-auto-fcosta-\d{4}-\d{2}-\d{2}\.json$/.test(nome)) nomes.push(nome);
     }
     nomes.sort();
+    // 2.6.7: confere se algum backup antigo da pasta ficou zerado (sinal de problema no disco ou pen-drive)
+    const zerados = [];
+    for(const nome of nomes){
+      try{
+        const fz = await (await _dirHandle.getFileHandle(nome)).getFile();
+        const ini = new Uint8Array(await fz.slice(0, 256).arrayBuffer());
+        if(fz.size>0 && ini.every(b=>b===0)) zerados.push(nome);
+      }catch(e){}
+    }
+    _autoStatus.zerados = zerados;
+    if(zerados.length) avisarBackupRuim(zerados.length+' arquivo(s) de backup na pasta ficaram ZERADOS (sem dados): '+zerados.join(', ')+'.');
     for(const velho of nomes.slice(0, Math.max(0, nomes.length-14))){
       try{ await _dirHandle.removeEntry(velho); }catch(e){}
     }
@@ -7859,6 +7880,13 @@ async function escreverNaPasta(txt, dia){
   }
 }
 
+let _avisouBackupRuim = false;
+function avisarBackupRuim(motivo){
+  _autoStatus.erro = motivo;
+  if(_avisouBackupRuim) return;
+  _avisouBackupRuim = true;
+  alert('🚨 ATENÇÃO COM O BACKUP\n\n'+motivo+'\n\nO gestor grava o backup certo, mas este computador está estragando arquivos (disco com defeito, pen-drive ruim, desligamento sem desligar o Windows ou programa de limpeza).\n\nFaça agora: Cadastros > Impressora & Backup > Baixar backup completo, salve num PEN-DRIVE e também mande por e-mail. Chame um técnico para olhar o computador.');
+}
 function fazerBackupAutomatico(forcar){
   return enfileirarAuto(async ()=>{
     if(!forcar && !_autoSujo) return;
@@ -8093,7 +8121,7 @@ async function iniciarBackupAutomatico(){
 /* ================================================================
    ATUALIZAÇÕES — verifica no GitHub se existe versão mais nova
    ================================================================ */
-const APP_VERSAO = '2.6.6';
+const APP_VERSAO = '2.6.7';
 const URL_VERSAO = 'https://raw.githubusercontent.com/serfico21-arch/pdv/main/versao.json';
 const URL_REPO_OK = 'https://github.com/serfico21-arch/pdv/';
 let _upd = { checando:false, ultima:null, info:null, erro:null, avisou:false };

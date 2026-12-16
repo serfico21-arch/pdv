@@ -1,2 +1,1 @@
-Caixa: corrigida a baixa dupla do estoque. Clicar 2 vezes em Finalizar (ou F9 + clique) não registra mais a mesma venda 2 vezes
-Busca do produto no caixa: agora acha por parte do nome, sem acento e sem diferenciar maiúsculas (ex.: "arroz", "feijao", "COCA"). Use as setas e Enter para escolher
+Backup mais seguro: o gestor confere se o backup gravado na pasta abre de verdade e avisa se algum backup da pasta ficou zerado (sinal de problema no computador)
