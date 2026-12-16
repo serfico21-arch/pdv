@@ -1,2 +1,2 @@
-Uma janela só: se o gestor for aberto 2 vezes, a segunda avisa e a primeira PAUSA (não grava nada). Assim uma janela não apaga as vendas da outra
-Novo botão Cadastros > Impressora & Backup > Procurar vendas perdidas: acha nas cópias automáticas as vendas que sumiram e devolve com um clique (não mexe em estoque nem preço)
+Caixa: corrigida a baixa dupla do estoque. Clicar 2 vezes em Finalizar (ou F9 + clique) não registra mais a mesma venda 2 vezes
+Busca do produto no caixa: agora acha por parte do nome, sem acento e sem diferenciar maiúsculas (ex.: "arroz", "feijao", "COCA"). Use as setas e Enter para escolher
