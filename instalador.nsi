@@ -47,6 +47,8 @@ Section "Instalar"
   File "fcosta-gestor.html"
   File "icon.ico"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  ; 2.7.0: pasta do backup automático (não é apagada ao desinstalar)
+  CreateDirectory "C:\Backup FCosta"
 
   CreateShortcut "$DESKTOP\FCosta Gestor.lnk" "$INSTDIR\fcosta-gestor.html" "" "$INSTDIR\icon.ico"
   CreateDirectory "$SMPROGRAMS\FCosta Gestor"

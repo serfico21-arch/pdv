@@ -1,1 +1,3 @@
-Aviso "O gestor JÁ ESTÁ ABERTO": o botão "Usar ESTA" mostra "Abrindo..." e, se travar, recarrega sozinho. O botão "Fechar" explica como fechar a aba (X ou Ctrl+W) quando o navegador não deixa fechar
+Backup automático na pasta: o instalador cria a pasta C:\Backup FCosta. Ao abrir, o gestor pede para escolher essa pasta UMA VEZ; depois grava o backup sozinho lá, todo dia, e confere se o arquivo ficou bom
+Se o navegador pedir permissão de novo, o gestor pede sozinho no primeiro clique do dia. É só clicar em Permitir
+Enquanto a pasta não for escolhida, o gestor salva 1 backup por dia na pasta Downloads
