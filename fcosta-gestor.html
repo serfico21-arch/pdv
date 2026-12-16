@@ -8451,7 +8451,7 @@ async function nuvemAdminListar(){
 /* ================================================================
    ATUALIZAÇÕES — verifica no GitHub se existe versão mais nova
    ================================================================ */
-const APP_VERSAO = '2.6.8';
+const APP_VERSAO = '2.6.9';
 const URL_VERSAO = 'https://raw.githubusercontent.com/serfico21-arch/pdv/main/versao.json';
 const URL_REPO_OK = 'https://github.com/serfico21-arch/pdv/';
 let _upd = { checando:false, ultima:null, info:null, erro:null, avisou:false };
@@ -9191,7 +9191,7 @@ async function aplicarResetAcesso(){
 const JANELA_ID = 'j'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const JANELA_KEY = 'pc_janela_dona';
 const JANELA_LOCK = 'fcosta-gestor-janela';
-var _janelaPausada = false, _janelaDona = false, _janelaTimer = null, _janelaCanal = null;
+var _janelaAbrindo = null, _janelaPausada = false, _janelaDona = false, _janelaTimer = null, _janelaCanal = null;
 function _lerDona(){ try{ return JSON.parse(localStorage.getItem(JANELA_KEY)||'null'); }catch(e){ return null; } }
 function _gravarDona(){ try{ localStorage.setItem(JANELA_KEY, JSON.stringify({id:JANELA_ID, t:Date.now()})); }catch(e){} }
 async function _outraJanelaAberta(){
@@ -9246,6 +9246,21 @@ function pausarEstaJanela(){
   clearInterval(_janelaTimer);
   mostrarTelaPausada();
 }
+// 2.6.9: o navegador não deixa a página fechar uma aba aberta pela pessoa. Se não fechar, explica como fechar.
+function _avisoAbrindoDemorou(){
+  if(document.getElementById('avisoDemorou')) return;
+  const d = document.createElement('div'); d.id = 'avisoDemorou';
+  d.style.cssText = 'position:fixed;left:50%;top:20px;transform:translateX(-50%);z-index:100001;background:#fff3d1;color:#14206b;border:2px solid #d9a441;border-radius:12px;padding:14px 18px;font:16px system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.3);text-align:center';
+  d.innerHTML = 'O gestor está demorando para abrir. <button class="btn btn-primary btn-sm" onclick="location.reload()">Recarregar</button>';
+  document.body.appendChild(d);
+}
+function fecharEstaJanela(){
+  try{ window.close(); }catch(e){}
+  setTimeout(()=>{
+    const b = document.getElementById('janelaDica');
+    if(b) b.innerHTML = '👉 Feche esta aba no <strong>X</strong> lá em cima (ou aperte <strong>Ctrl + W</strong>).';
+  }, 400);
+}
 function _telaJanela(html){
   let el = document.getElementById('janelaTela'); if(el) el.remove();
   el = document.createElement('div'); el.id = 'janelaTela';
@@ -9261,30 +9276,45 @@ function mostrarTelaPausada(){
     + '<p style="font-size:1.1rem;margin:0 0 6px">O gestor foi aberto em <strong>outra janela</strong>.</p>'
     + '<p style="font-size:1.05rem;margin:0 0 18px">Para não perder vendas, só uma janela pode registrar. Feche esta janela e use a outra.</p>'
     + '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">'
-    + '<button class="btn btn-ghost" onclick="window.close()">Fechar esta janela</button>'
+    + '<button class="btn btn-ghost" onclick="fecharEstaJanela()">Fechar esta janela</button>'
     + '<button class="btn btn-primary" onclick="usarEstaJanelaDeNovo()">Usar ESTA janela (a outra para)</button></div>'
-    + '<p style="font-size:.85rem;color:#6d645b;margin:14px 0 0">Versão '+APP_VERSAO+'</p>');
+    + '<p id="janelaDica" style="font-size:1.05rem;color:#b3261e;margin:14px 0 0;min-height:1.2em"></p>'
+    + '<p style="font-size:.85rem;color:#6d645b;margin:8px 0 0">Versão '+APP_VERSAO+'</p>');
 }
 async function usarEstaJanelaDeNovo(){
+  const dica = document.getElementById('janelaDica'); if(dica) dica.textContent = '⏳ Abrindo...';
   _virarDona(true);
-  await loadAll();                 // pega tudo o que a outra janela registrou
-  const el = document.getElementById('janelaTela'); if(el) el.remove();
-  try{ fillOperatorSelect(); renderNav(); renderContent(); }catch(e){ location.reload(); }
-  showToast('✅ Esta janela voltou a valer. Dados atualizados.', 4000);
+  // 2.6.9: se algo travar, recarrega a página (ela abre já valendo)
+  const trava = setTimeout(_avisoAbrindoDemorou, 15000);
+  try{
+    await loadAll();                 // pega tudo o que a outra janela registrou
+    const el = document.getElementById('janelaTela'); if(el) el.remove();
+    fillOperatorSelect(); renderNav(); renderContent();
+    clearTimeout(trava);
+    const avDem = document.getElementById('avisoDemorou'); if(avDem) avDem.remove();
+    showToast('✅ Esta janela voltou a valer. Dados atualizados.', 4000);
+  }catch(e){ console.error('Usar esta janela:', e); clearTimeout(trava); location.reload(); }
 }
 async function garantirJanelaUnica(){
   _ouvirOutrasJanelas();
   if(!(await _outraJanelaAberta())){ _virarDona(false); return; }
   await new Promise(res=>{
-    window._janelaContinuar = ()=>{ const el = document.getElementById('janelaTela'); if(el) el.remove(); _virarDona(true); res(); };
+    window._janelaContinuar = ()=>{
+      const dica = document.getElementById('janelaDica'); if(dica) dica.textContent = '⏳ Abrindo...';
+      _virarDona(true);
+      _janelaAbrindo = setTimeout(_avisoAbrindoDemorou, 15000);   // 2.6.9: se demorar, oferece recarregar
+      const el = document.getElementById('janelaTela'); if(el) el.remove();
+      res();
+    };
     _telaJanela('<div style="font-size:60px;line-height:1">⚠️</div>'
       + '<h2 style="margin:10px 0 8px;font-size:1.6rem">O gestor JÁ ESTÁ ABERTO</h2>'
       + '<p style="font-size:1.1rem;margin:0 0 6px">Ele está aberto em <strong>outra janela</strong> deste computador.</p>'
       + '<p style="font-size:1.05rem;margin:0 0 18px">Duas janelas juntas apagam vendas uma da outra. Use só uma.</p>'
       + '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">'
-      + '<button class="btn btn-ghost" onclick="window.close()">Fechar esta (usar a outra)</button>'
+      + '<button class="btn btn-ghost" onclick="fecharEstaJanela()">Fechar esta (usar a outra)</button>'
       + '<button class="btn btn-primary" onclick="_janelaContinuar()">Usar ESTA (a outra para)</button></div>'
-      + '<p style="font-size:.85rem;color:#6d645b;margin:14px 0 0">Versão '+APP_VERSAO+'</p>');
+      + '<p id="janelaDica" style="font-size:1.05rem;color:#b3261e;margin:14px 0 0;min-height:1.2em"></p>'
+    + '<p style="font-size:.85rem;color:#6d645b;margin:8px 0 0">Versão '+APP_VERSAO+'</p>');
   });
 }
 
@@ -9355,7 +9385,16 @@ async function devolverVendasPerdidas(){
 /* ---------------- Inicialização ---------------- */
 (async function init(){
   await garantirJanelaUnica();
-  await loadAll();
+  try{
+    await loadAll();
+  }catch(e){
+    console.error('Abertura:', e);
+    clearTimeout(_janelaAbrindo);
+    _telaJanela('<h2>Não consegui abrir os dados</h2><p>Feche TODAS as abas do gestor (ou feche o navegador) e abra de novo pelo ícone da área de trabalho.</p><p style="font-size:.8rem;color:#777">'+escapeHtml(String(e&&e.message||e))+'</p>');
+    return;
+  }
+  clearTimeout(_janelaAbrindo);
+  const avDem = document.getElementById('avisoDemorou'); if(avDem) avDem.remove();
   await garantirLicenca();
   fillOperatorSelect();
   updateBrandMark();
