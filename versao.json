@@ -1,11 +1,11 @@
 {
-  "versao": "2.6.5",
-  "data": "2026-12-10",
+  "versao": "2.6.6",
+  "data": "2026-12-16",
   "instalador": "https://github.com/serfico21-arch/pdv/raw/main/FCostaGestor-Instalador.exe",
   "html": "https://github.com/serfico21-arch/pdv/raw/main/fcosta-gestor.html",
-  "sha256": "4f9f07737ff999dc1a683fbe5d98460d4a6f998d112dc01989270f8fb00fa9ef",
+  "sha256": "4020d1073a6cad24d68e740c7f9bcc9e8cad2729976659decaa4d2bf454b4a96",
   "notas": [
-    "Uma janela só: se o gestor for aberto 2 vezes, a segunda avisa e a primeira PAUSA (não grava nada). Assim uma janela não apaga as vendas da outra",
-    "Novo botão Cadastros > Impressora & Backup > Procurar vendas perdidas: acha nas cópias automáticas as vendas que sumiram e devolve com um clique (não mexe em estoque nem preço)"
+    "Caixa: corrigida a baixa dupla do estoque. Clicar 2 vezes em Finalizar (ou F9 + clique) não registra mais a mesma venda 2 vezes",
+    "Busca do produto no caixa: agora acha por parte do nome, sem acento e sem diferenciar maiúsculas (ex.: \"arroz\", \"feijao\", \"COCA\"). Use as setas e Enter para escolher"
   ]
 }
