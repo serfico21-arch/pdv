@@ -9033,6 +9033,7 @@ function licNovoId(){
 }
 async function licVerificar(texto){
   const t = String(texto||'').replace(/\s+/g,'');
+  if(/^FCGR1-/.test(t)) return { ok:false, motivo:'Este é o código de SENHA (FCGR1-). Para ativar, use a chave que começa por FCG1-.' };
   if(!/^FCG1-[\w-]+\.[\w-]+$/.test(t)) return { ok:false, motivo:'Chave em formato inválido. Cole a chave inteira, começando por FCG1-.' };
   if(!(window.crypto && crypto.subtle)) return { ok:false, motivo:'Este navegador não permite conferir a chave. Abra o sistema no Chrome ou Edge.' };
   try{
@@ -9141,6 +9142,7 @@ async function garantirLicenca(){
 const K_RESET = 'pc_lic_reset_usados';
 async function licVerificarReset(texto){
   const t = String(texto||'').replace(/\s+/g,'');
+  if(/^FCG1-/.test(t)) return { ok:false, motivo:'Esta é a chave de ATIVAÇÃO (FCG1-). Aqui use o código de SENHA, que começa por FCGR1-.' };
   if(!/^FCGR1-[\w-]+\.[\w-]+$/.test(t)) return { ok:false, motivo:'Código em formato inválido. Cole o código inteiro, começando por FCGR1-.' };
   if(!(window.crypto && crypto.subtle)) return { ok:false, motivo:'Este navegador não permite conferir o código. Abra o sistema no Chrome ou Edge.' };
   try{
