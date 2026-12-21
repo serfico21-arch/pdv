@@ -1,10 +1,10 @@
 {
-  "versao": "2.6.9",
-  "data": "2026-12-16",
+  "versao": "2.6.10",
+  "data": "2026-12-21",
   "instalador": "https://github.com/serfico21-arch/pdv/raw/main/FCostaGestor-Instalador.exe",
   "html": "https://github.com/serfico21-arch/pdv/raw/main/fcosta-gestor.html",
-  "sha256": "7489ee47925fdb677f141a269d26e823da0b46a9deaca65c00e4a0aa02423a12",
+  "sha256": "b37be0b156c6ca9e5b9d910221d784d8e58b4f27de994ebab5e7e0de06d0e449",
   "notas": [
-    "Aviso \"O gestor JÁ ESTÁ ABERTO\": o botão \"Usar ESTA\" mostra \"Abrindo...\" e, se travar, recarrega sozinho. O botão \"Fechar\" explica como fechar a aba (X ou Ctrl+W) quando o navegador não deixa fechar"
+    "Novo logo FCosta Sistemas & Apps"
   ]
 }
