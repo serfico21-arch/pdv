@@ -1,1 +1,1 @@
-Aviso "O gestor JÁ ESTÁ ABERTO": o botão "Usar ESTA" mostra "Abrindo..." e, se travar, recarrega sozinho. O botão "Fechar" explica como fechar a aba (X ou Ctrl+W) quando o navegador não deixa fechar
+Novo logo FCosta Sistemas & Apps
