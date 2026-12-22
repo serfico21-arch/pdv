@@ -5,7 +5,7 @@ Gestor de frente de caixa, estoque e financeiro. Funciona offline, no navegador 
 - **Instalador (Windows):** `FCostaGestor-Instalador.exe`
 - **Sistema sem instalar:** `fcosta-gestor.html`
 - **Página de download e instruções:** `index.html`
-- **Versão atual:** <!--VER-->2.7.1<!--/VER-->
+- **Versão atual:** <!--VER-->2.7.2<!--/VER-->
 
 ## Conferir o instalador
 
@@ -13,7 +13,7 @@ Gestor de frente de caixa, estoque e financeiro. Funciona offline, no navegador 
 certutil -hashfile FCostaGestor-Instalador.exe SHA256
 ```
 
-Deve resultar em: `<!--SHA-->a1fff1854556c54ea89ba7f565249f904a7b00185db54df6a66eaccf4032fba8<!--/SHA-->`
+Deve resultar em: `<!--SHA-->6e5673166d76fc9e2447e42fb99babb4094041c569205e77c7156ba5fd47e059<!--/SHA-->`
 
 ## Atenção com os dados
 
