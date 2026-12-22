@@ -1,3 +1,4 @@
+Avisos da FCosta: quando houver um recado para a loja, aparece uma faixa amarela piscando devagar no topo. Depois de ler, clique em "Estou ciente" e ela some
 O gestor agora abre sempre no Google Chrome (o atalho da área de trabalho foi trocado). Se for aberto em outro navegador, aparece um aviso amarelo, porque cada navegador guarda dados diferentes
 Cópia na internet mais forte: se a internet cair no meio, o gestor continua de onde parou (não fica mais travado "enviando") e manda em pedaços menores
 Aviso grande quando a cópia na internet ficar atrasada mais de 1 dia, com botão para tentar de novo

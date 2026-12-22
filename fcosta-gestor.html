@@ -2568,6 +2568,14 @@ tr:last-child td{border-bottom:none;}
 ::-webkit-scrollbar{width:8px; height:8px;}
 ::-webkit-scrollbar-thumb{background:var(--linha); border-radius:10px;}
 
+/* 2.7.1: aviso da FCosta — pisca devagar; não cobre a tela nem tira o cursor do código de barras */
+.aviso-faixa{display:flex; align-items:center; gap:14px; flex-wrap:wrap; background:#eed600; color:#14206b; padding:10px 18px; font-size:16px; line-height:1.35; animation:avisoPiscar 2s ease-in-out infinite;}
+.aviso-faixa .aviso-sino{font-size:26px; line-height:1;}
+.aviso-faixa .aviso-txt{flex:1; min-width:220px; max-height:4.2em; overflow:hidden; overflow-wrap:anywhere;}
+.aviso-faixa .aviso-txt strong{font-size:17px;}
+.aviso-faixa button{font-size:15px;}
+@keyframes avisoPiscar{ 0%,100%{background:#eed600;} 50%{background:#fff8c2;} }
+@media (prefers-reduced-motion: reduce){ .aviso-faixa{animation:none;} }
 .lock-badge{display:inline-flex;align-items:center;gap:5px;background:rgba(245,219,61,0.18);color:var(--ouro);padding:3px 10px;border-radius:20px;font-size:10.5px;font-weight:700;text-transform:uppercase;}
 .bar-row{display:flex; align-items:center; gap:10px; margin-bottom:10px;}
 .bar-row .bar-lbl{width:90px; font-size:12px; color:var(--verde-800); font-weight:700; flex-shrink:0;}
@@ -2644,6 +2652,7 @@ tr:last-child td{border-bottom:none;}
       </div>
     </div>
     <div class="nav" id="mainNav"></div>
+    <div id="avisoFaixa" class="aviso-faixa" role="status" aria-live="polite" style="display:none;"></div>
   </div>
   <div class="content" id="content"></div>
 </div>
@@ -8496,6 +8505,7 @@ function nuvemTabelaCopias(lista, modo){
       <td style="text-align:right; white-space:nowrap;">
         <button class="btn btn-primary btn-sm" onclick="nuvemTrazer(${i}, false)">Trazer para este computador</button>
         <button class="btn btn-ghost btn-sm" onclick="nuvemTrazer(${i}, true)">⬇️ Baixar arquivo</button>
+        ${modo==='admin' && e.slot==='atual' ? `<br><button class="btn btn-outline btn-sm" style="margin-top:6px;" onclick="avisoEscrever(${i})">📢 Mandar aviso</button>` : ''}
       </td></tr>`).join('')}
     </tbody></table></div>`;
 }
@@ -8571,14 +8581,157 @@ async function nuvemAdminListar(){
     try{ sessionStorage.setItem('pc_nuvem_adm', senha); }catch(e){}
     if(!lista || !lista.length){ box.innerHTML = 'Ainda não há cópias de nenhuma loja.'; return; }
     window._nuvemAchadas = { modo:'admin', senha, lista };
-    box.innerHTML = nuvemTabelaCopias(lista, 'admin');
+    box.innerHTML = '<div style="margin-bottom:10px;"><button class="btn btn-outline btn-sm" onclick="avisosAdminVer()">📢 Ver avisos enviados</button></div>' + nuvemTabelaCopias(lista, 'admin');
   }catch(e){ box.innerHTML = '<div style="color:var(--vermelho)">'+escapeHtml(e.message||e)+'</div>'; }
+}
+
+/* ================================================================
+   2.7.1 — AVISOS DA FCOSTA
+   ----------------------------------------------------------------
+   - O administrador manda um aviso para UMA loja. Ele aparece numa faixa
+     que pisca devagar embaixo do menu, até alguém clicar em "Estou ciente".
+   - A loja é reconhecida pelo código secreto FCN- (o mesmo da cópia na
+     internet), então uma loja nunca lê o aviso de outra.
+   - Sem internet: os avisos já recebidos continuam na tela, e o "ciente"
+     fica guardado e vai sozinho quando a internet voltar.
+   - Só aparece aviso novo com o carrinho vazio, para a tela não se mexer
+     no meio de uma venda.
+   ================================================================ */
+const K_AVISOS = { lista:'pc_avisos', cientes:'pc_avisos_cientes' };
+const AVISOS_INTERVALO_MS = 5*60*1000;
+const AVISO_ESPERA_VENDA_MS = 10*60*1000;   // carrinho parado mais que isso: mostra assim mesmo
+let _avisos = { lista:[], cientes:[], buscando:false, naTela:'', esperaDesde:0 };
+
+async function avisosLer(k){
+  const v = await loadKey(k, []); return Array.isArray(v) ? v : [];
+}
+// Grava no banco do navegador e no localStorage (só o localStorage às vezes se perde ao fechar logo em seguida).
+// Não usa saveKey de propósito: aviso não é dado da loja e não precisa gerar nova cópia de segurança.
+async function avisosGuardar(){
+  for(const [k, v] of [[K_AVISOS.lista, _avisos.lista], [K_AVISOS.cientes, _avisos.cientes]]){
+    const txt = JSON.stringify(v);
+    try{ localStorage.setItem(k, txt); }catch(e){}
+    try{ await idbSet(k, txt); }catch(e){}
+  }
+}
+function avisosPendentes(){
+  const lidos = new Set(_avisos.cientes.map(c=>c.id));
+  return _avisos.lista.filter(a=>a && a.id && !lidos.has(a.id));
+}
+async function avisosBuscar(){
+  if(_avisos.buscando || _janelaPausada || navigator.onLine===false || !_nuvem.chave) return;
+  _avisos.buscando = true;
+  const chave = _nuvem.chave;
+  try{
+    // 1º manda os "ciente" que ficaram guardados; só esquece cada um depois que o banco confirmar
+    for(const c of _avisos.cientes.slice()){
+      await nuvemRpc('gestor_aviso_ciente', { p_chave:c.chave||chave, p_id:c.id, p_quem:c.quem||'', p_em:c.em });
+      _avisos.lista = _avisos.lista.filter(a=>a.id!==c.id);
+      _avisos.cientes = _avisos.cientes.filter(x=>x.id!==c.id);
+      avisosGuardar();
+    }
+    const lista = await nuvemRpc('gestor_avisos_ler', { p_chave:chave });
+    if(Array.isArray(lista)){ _avisos.lista = lista; avisosGuardar(); }
+  }catch(e){ console.warn('Avisos:', e&&e.message||e); }   // sem internet: tenta de novo sozinho
+  finally{ _avisos.buscando = false; avisosMostrar(); }
+}
+function avisosMostrar(){
+  const el = document.getElementById('avisoFaixa'); if(!el) return;
+  const l = avisosPendentes(), a = l[0];
+  if(!a){ el.style.display = 'none'; el.innerHTML = ''; _avisos.naTela = ''; _avisos.esperaDesde = 0; return; }
+  const marca = a.id+'/'+l.length;
+  if(_avisos.naTela===marca) return;
+  if(!_avisos.naTela && cart.length){   // venda em andamento: espera terminar
+    if(!_avisos.esperaDesde) _avisos.esperaDesde = Date.now();
+    if(Date.now()-_avisos.esperaDesde < AVISO_ESPERA_VENDA_MS) return;
+  }
+  _avisos.esperaDesde = 0; _avisos.naTela = marca;
+  const longo = a.texto.length>160 || a.texto.split('\n').length>2;
+  // onmousedown: o clique não tira o cursor do campo do leitor de código de barras
+  el.innerHTML = `<span class="aviso-sino">📢</span>
+    <span class="aviso-txt"><strong>${escapeHtml(a.titulo||'Aviso da FCosta')}</strong>${l.length>1?` <span style="font-size:13px;">(1 de ${l.length})</span>`:''}<br>${escapeHtml(longo ? a.texto.replace(/\s+/g,' ').slice(0,140)+'…' : a.texto).replace(/\n/g,'<br>')}</span>
+    ${longo?`<button class="btn btn-outline" onmousedown="event.preventDefault()" onclick="avisoAbrir()">📖 Ler tudo</button>`:''}
+    <button class="btn btn-primary" onmousedown="event.preventDefault()" onclick="avisoCiente('${escapeHtml(a.id)}')">✔ Estou ciente</button>`;
+  el.style.display = 'flex';
+}
+function avisoAbrir(){
+  const a = avisosPendentes()[0]; if(!a) return;
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg"><div class="modal" style="max-width:560px;">
+      <h3>📢 ${escapeHtml(a.titulo||'Aviso da FCosta')}</h3>
+      <p class="muted">${nuvemDataTxt(a.criado_em)}</p>
+      <div style="font-size:17px; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere; max-height:50vh; overflow:auto;">${escapeHtml(a.texto)}</div>
+      <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal()">Ler depois</button>
+      <button class="btn btn-primary" onclick="closeModal(); avisoCiente('${escapeHtml(a.id)}')">✔ Estou ciente</button></div>
+    </div></div>`;
+}
+function avisoCiente(id){
+  if(!avisosPendentes().some(a=>a.id===id)) return;
+  _avisos.cientes.push({ id, chave:_nuvem.chave, quem:operatorName||'', em:new Date().toISOString() });
+  avisosGuardar();
+  avisosMostrar();
+  showToast('✅ Aviso apagado. A FCosta vai saber que você leu.', 4000);
+  avisosBuscar();
+}
+async function iniciarAvisos(){
+  _avisos.lista = await avisosLer(K_AVISOS.lista);
+  _avisos.cientes = await avisosLer(K_AVISOS.cientes);
+  avisosMostrar();
+  setTimeout(avisosBuscar, 5000);
+  setInterval(avisosBuscar, AVISOS_INTERVALO_MS);
+  setInterval(avisosMostrar, 3000);   // mostra o que esperava a venda terminar
+  window.addEventListener('online', ()=>setTimeout(avisosBuscar, 5000));
+}
+/* ---- Administrador: escrever e acompanhar os avisos ---- */
+function avisoEscrever(i){
+  const ach = window._nuvemAchadas, e = ach && ach.lista[i]; if(!e) return;
+  document.getElementById('nuvemLista').innerHTML = `
+    <h4 style="margin:0 0 6px;">📢 Aviso para ${escapeHtml(e.loja||'(sem nome)')}</h4>
+    <p class="muted">ID ${escapeHtml(e.lic_id||'')} · última cópia ${nuvemDataTxt(e.salvo_em)}</p>
+    <input id="avisoTitulo" maxlength="80" style="width:100%; font-size:16px; padding:10px;" placeholder="Título (ex.: Atualizar o gestor)">
+    <textarea id="avisoTexto" maxlength="1500" rows="5" style="width:100%; font-size:16px; padding:10px; margin-top:8px;" placeholder="Escreva o que o cliente precisa fazer"></textarea>
+    <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+      <button class="btn btn-ghost" onclick="nuvemAdminListar()">Voltar</button>
+      <button class="btn btn-primary" id="avisoEnviarBtn" onclick="avisoEnviar(${i})">📢 Mandar aviso</button>
+    </div>`;
+  document.getElementById('avisoTitulo').focus();
+}
+async function avisoEnviar(i){
+  const ach = window._nuvemAchadas, e = ach && ach.lista[i]; if(!e) return;
+  const titulo = document.getElementById('avisoTitulo').value.trim(), texto = document.getElementById('avisoTexto').value.trim();
+  if(!texto){ showToast('Escreva o aviso.'); return; }
+  const b = document.getElementById('avisoEnviarBtn'); b.disabled = true;
+  try{
+    await nuvemRpc('gestor_aviso_admin_enviar', { p_senha:ach.senha, p_cliente:e.cliente, p_titulo:titulo, p_texto:texto });
+    showToast('✅ Aviso enviado.', 5000);
+    await avisosAdminVer();
+  }catch(err){ b.disabled = false; showToast('Não consegui enviar: '+(err.message||err), 7000); }
+}
+async function avisosAdminVer(){
+  const ach = window._nuvemAchadas, box = document.getElementById('nuvemLista'); if(!ach || !box) return;
+  const voltar = '<div style="margin-bottom:10px;"><button class="btn btn-ghost btn-sm" onclick="nuvemAdminListar()">Voltar para as lojas</button></div>';
+  box.innerHTML = '⏳ Procurando...';
+  try{
+    const l = await nuvemRpc('gestor_avisos_admin_lista', { p_senha:ach.senha }) || [];
+    box.innerHTML = voltar + (l.length ? `<div style="overflow-x:auto;"><table><thead><tr><th>Loja</th><th>Aviso</th><th>Situação</th><th></th></tr></thead><tbody>${l.map(a=>`<tr>
+      <td><strong>${escapeHtml(a.loja||'(sem nome)')}</strong><br><span class="muted mono">${escapeHtml(a.lic_id||'')}</span></td>
+      <td><strong>${escapeHtml(a.titulo||'')}</strong><br>${escapeHtml(a.texto)}<br><span class="muted">Enviado ${nuvemDataTxt(a.criado_em)}</span></td>
+      <td>${a.ciente_em ? '✅ Ciente '+nuvemDataTxt(a.ciente_em)+(a.ciente_quem?'<br><span class="muted">'+escapeHtml(a.ciente_quem)+'</span>':'')
+          : a.cancelado_em ? '🚫 Cancelado' : a.entregue_em ? '👁️ Chegou na loja '+nuvemDataTxt(a.entregue_em) : '⏳ Ainda não chegou'}</td>
+      <td>${!a.ciente_em && !a.cancelado_em ? `<button class="btn btn-ghost btn-sm" onclick="avisoCancelar('${escapeHtml(a.id)}')">Cancelar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : 'Nenhum aviso enviado ainda.');
+  }catch(e){ box.innerHTML = voltar+'<div style="color:var(--vermelho)">'+escapeHtml(e.message||e)+'</div>'; }
+}
+async function avisoCancelar(id){
+  if(!confirm('Tirar este aviso da tela da loja?')) return;
+  try{ await nuvemRpc('gestor_aviso_admin_cancelar', { p_senha:window._nuvemAchadas.senha, p_id:id }); }
+  catch(e){ showToast('Não consegui cancelar: '+(e.message||e), 7000); }
+  avisosAdminVer();
 }
 
 /* ================================================================
    ATUALIZAÇÕES — verifica no GitHub se existe versão mais nova
    ================================================================ */
-const APP_VERSAO = '2.7.0';
+const APP_VERSAO = '2.7.1';
 const URL_VERSAO = 'https://raw.githubusercontent.com/serfico21-arch/pdv/main/versao.json';
 const URL_REPO_OK = 'https://github.com/serfico21-arch/pdv/';
 let _upd = { checando:false, ultima:null, info:null, erro:null, avisou:false };
@@ -9531,7 +9684,7 @@ async function devolverVendasPerdidas(){
   renderNav();
   renderContent();
   iniciarBackupAutomatico();
-  iniciarNuvem();
+  iniciarNuvem().catch(e=>console.warn('Nuvem:', e)).then(iniciarAvisos);
   avisarSeNaoForChrome();
   iniciarVerificacaoAtualizacao();
   mostrarVersaoNoTopo();
