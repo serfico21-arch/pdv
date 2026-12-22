@@ -9532,10 +9532,38 @@ async function devolverVendasPerdidas(){
   renderContent();
   iniciarBackupAutomatico();
   iniciarNuvem();
+  avisarSeNaoForChrome();
   iniciarVerificacaoAtualizacao();
   mostrarVersaoNoTopo();
   setTimeout(()=>mostrarVersaoAtualizada(false), 1200);
 })();
+/* ---- 2.7.0: o gestor deve abrir sempre no Google Chrome ----
+   Os dados ficam guardados DENTRO do navegador. Se abrir no Edge (ou outro), aparecem outros dados.
+   Aqui só AVISA: não impede de ver nem de salvar o que estiver aberto. */
+function nomeDoNavegador(){
+  const ua = navigator.userAgent || '';
+  if(/Edg\//.test(ua)) return 'Microsoft Edge';
+  if(/OPR\/|Opera/.test(ua)) return 'Opera';
+  if(/Firefox\//.test(ua)) return 'Firefox';
+  if(navigator.brave) return 'Brave';
+  const marcas = (navigator.userAgentData && navigator.userAgentData.brands) || [];
+  if(marcas.some(m=>/Google Chrome/.test(m.brand))) return 'Google Chrome';
+  if(marcas.length && !marcas.some(m=>/Chrom/.test(m.brand))) return 'outro navegador';
+  if(/Chrome\//.test(ua) && /Google Inc/.test(navigator.vendor||'')) return 'Google Chrome';
+  return 'outro navegador';
+}
+function avisarSeNaoForChrome(){
+  const nome = nomeDoNavegador();
+  if(nome==='Google Chrome') return;
+  try{ if(sessionStorage.getItem('pc_aviso_chrome')==='1') return; }catch(e){}
+  const d = contarDados(DB);
+  const el = document.createElement('div'); el.id = 'avisoChrome';
+  el.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:9000;background:#eed600;color:#14206b;padding:12px 16px;font:600 15px/1.4 system-ui,sans-serif;display:flex;gap:12px;align-items:center;flex-wrap:wrap;box-shadow:0 -4px 16px rgba(0,0,0,.25)';
+  el.innerHTML = '<span style="font-size:24px">⚠️</span><span style="flex:1;min-width:240px">O gestor está aberto no <strong>'+escapeHtml(nome)+'</strong>. Ele deve abrir sempre no <strong>Google Chrome</strong>: cada navegador guarda dados diferentes. '
+    + 'Aqui tem: '+escapeHtml(fmtResumoDados(d))+'. Feche esta janela e abra pelo atalho <strong>FCosta Gestor</strong> da área de trabalho. Se o atalho abrir aqui de novo, instale o gestor outra vez.</span>'
+    + '<button class="btn btn-primary btn-sm" onclick="try{sessionStorage.setItem(\'pc_aviso_chrome\',\'1\')}catch(e){}; this.parentNode.remove()">Entendi</button>';
+  document.body.appendChild(el);
+}
 /* ---- Versão grande e destacada: no topo sempre, e uma janela grande quando o gestor é atualizado ---- */
 function mostrarVersaoNoTopo(){
   const b = document.getElementById('versaoBadge'); if(b) b.textContent = 'Versão ' + APP_VERSAO;
