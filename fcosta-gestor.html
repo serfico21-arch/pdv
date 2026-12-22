@@ -8203,19 +8203,29 @@ async function iniciarBackupAutomatico(){
    ================================================================ */
 const NUVEM_URL = 'https://avvhnajfczdedlydkcrb.supabase.co/rest/v1/rpc/';
 const NUVEM_KEY = 'sb_publishable_y3y3sLLFrm5HrXDa2ttGTA_dl8vouP7';
-const NUVEM_PARTE = 1500000;               // tamanho de cada parte (caracteres)
+const NUVEM_PARTE = 500000;                // tamanho de cada parte (caracteres) — 2.7.0: menor, para internet fraca
+const NUVEM_TIMEOUT_MS = 90*1000;          // 2.7.0: cada pedido espera no máximo 90 s (antes podia travar para sempre)
+const NUVEM_ATRASO_AVISO_MS = 24*60*60*1000; // 2.7.0: aviso grande se a última cópia passar de 1 dia
 const NUVEM_INTERVALO_MS = 30*60*1000;     // no máximo 1 envio a cada 30 min (fora fechar caixa / botão)
 const K_NUVEM = { chave:'pc_nuvem_chave', hash:'pc_nuvem_hash', ultimo:'pc_nuvem_ultimo', novo:'pc_nuvem_instalacao_nova' };
-let _nuvem = { chave:'', enviando:false, ultimoEm:0, erro:null, versaoEnviada:-1, progresso:'' };
+let _nuvem = { chave:'', enviando:false, enviandoDesde:0, ultimoEm:0, erro:null, versaoEnviada:-1, progresso:'', proximaTentativa:0, pendente:null, rodada:0 };
 
 async function nuvemRpc(fn, corpo){
-  const r = await fetch(NUVEM_URL+fn, { method:'POST', headers:{ apikey:NUVEM_KEY, 'Content-Type':'application/json' }, body:JSON.stringify(corpo) });
-  const txt = await r.text();
-  if(!r.ok){
-    let msg = txt; try{ const j = JSON.parse(txt); msg = j.message || j.hint || txt; }catch(e){}
-    throw new Error(msg || ('erro '+r.status));
-  }
-  return txt ? JSON.parse(txt) : null;
+  const ctrl = (typeof AbortController==='function') ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(()=>ctrl.abort(), NUVEM_TIMEOUT_MS) : null;
+  try{
+    const r = await fetch(NUVEM_URL+fn, { method:'POST', headers:{ apikey:NUVEM_KEY, 'Content-Type':'application/json' }, body:JSON.stringify(corpo), signal: ctrl ? ctrl.signal : undefined });
+    const txt = await r.text();
+    if(!r.ok){
+      let msg = txt; try{ const j = JSON.parse(txt); msg = j.message || j.hint || txt; }catch(e){}
+      throw new Error(msg || ('erro '+r.status));
+    }
+    return txt ? JSON.parse(txt) : null;
+  }catch(e){
+    if(e && e.name==='AbortError') throw new Error('a internet demorou demais para responder');
+    if(e && e.name==='TypeError') throw new Error('sem conexão com a internet');
+    throw e;
+  }finally{ if(timer) clearTimeout(timer); }
 }
 function nuvemNovoCodigo(){
   const al = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = new Uint8Array(20);
@@ -8272,61 +8282,114 @@ function nuvemPodeEnviar(){
   if(!temDadosNoDB()) return false;                                       // nunca manda cópia vazia
   return true;
 }
-/* forcar=true: fechar caixa / botão "Enviar agora" */
+/* forcar=true: fechar caixa / botão "Enviar agora"
+   2.7.0: se a internet cair no meio, guarda o envio "pendente" e continua dos pedaços que faltam
+   (antes recomeçava do zero e podia ficar travado em "enviando" para sempre). */
+async function nuvemPrepararEnvio(forcar){
+  const chave = await nuvemGarantirCodigo();
+  const txt = JSON.stringify(montarBackupJSON());
+  const v = validarBackup(JSON.parse(txt));
+  if(!v.ok) throw new Error(v.erro);
+  const hash = await nuvemHash(txt);
+  if(!forcar && hash && hash===localStorage.getItem(K_NUVEM.hash)) return null;   // nada mudou desde o último envio
+  const pac = await empacotarTexto(txt);
+  const bytes = pac.fmt==='gz' ? new Uint8Array(pac.data) : new TextEncoder().encode(txt);
+  const b64 = nuvemBytesParaB64(bytes);
+  return { chave, hash, b64, tamanho:bytes.length, partes:Math.max(1, Math.ceil(b64.length/NUVEM_PARTE)),
+    envio:'E'+Date.now().toString(36)+Math.random().toString(36).slice(2,8), enviadas:[], criado:Date.now(),
+    resumo:Object.assign({}, v.resumo, { fmt:pac.fmt, bytes:txt.length }) };
+}
 async function enviarNuvem(forcar){
+  // trava de segurança: se um envio ficou "enviando" mais de 20 min, libera
+  if(_nuvem.enviando && Date.now()-_nuvem.enviandoDesde > 20*60*1000){ _nuvem.enviando = false; _nuvem.rodada++; }
   if(!nuvemPodeEnviar()) return false;
   if(!forcar){
-    if(_nuvem.versaoEnviada===_autoVersao) return false;
-    if(Date.now() - _nuvem.ultimoEm < NUVEM_INTERVALO_MS) return false;
+    if(_nuvem.versaoEnviada===_autoVersao && !_nuvem.pendente) return false;
+    if(Date.now() < _nuvem.proximaTentativa) return false;
+    if(!_nuvem.pendente && Date.now() - _nuvem.ultimoEm < NUVEM_INTERVALO_MS) return false;
   }
-  if(navigator.onLine===false){ _nuvem.erro = 'Sem internet agora. Tento de novo depois.'; atualizarUINuvem(); return false; }
-  _nuvem.enviando = true; _nuvem.erro = null; _nuvem.progresso = 'preparando...'; atualizarUINuvem();
+  if(navigator.onLine===false){ _nuvem.erro = 'Sem internet agora. Tento de novo quando a internet voltar.'; atualizarUINuvem(); return false; }
+  const rodada = ++_nuvem.rodada;
+  _nuvem.enviando = true; _nuvem.enviandoDesde = Date.now(); _nuvem.erro = null; _nuvem.progresso = 'preparando...'; atualizarUINuvem();
   const versao = _autoVersao;
   try{
-    const chave = await nuvemGarantirCodigo();
-    const obj = montarBackupJSON();
-    const txt = JSON.stringify(obj);
-    const v = validarBackup(JSON.parse(txt));
-    if(!v.ok) throw new Error(v.erro);
-    const hash = await nuvemHash(txt);
-    if(!forcar && hash && hash===localStorage.getItem(K_NUVEM.hash)){
-      _nuvem.versaoEnviada = versao; return false;     // nada mudou desde o último envio
+    let p = _nuvem.pendente;
+    // envio pendente velho (mais de 90 min) ou de outro código: começa um novo
+    if(p && (Date.now()-p.criado > 90*60*1000 || p.chave!==_nuvem.chave)) p = _nuvem.pendente = null;
+    if(!p){
+      p = await nuvemPrepararEnvio(forcar);
+      if(!p){ _nuvem.versaoEnviada = versao; return false; }
+      p.versao = versao;
+      _nuvem.pendente = p;
     }
-    const pac = await empacotarTexto(txt);
-    const bytes = pac.fmt==='gz' ? new Uint8Array(pac.data) : new TextEncoder().encode(txt);
-    const b64 = nuvemBytesParaB64(bytes);
-    const partes = Math.max(1, Math.ceil(b64.length/NUVEM_PARTE));
-    const envio = 'E'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-    for(let n=0;n<partes;n++){
-      _nuvem.progresso = 'enviando '+(n+1)+' de '+partes+'...'; atualizarUINuvem();
-      const corpo = { p_chave:chave, p_envio:envio, p_n:n, p_dados:b64.slice(n*NUVEM_PARTE, (n+1)*NUVEM_PARTE) };
+    for(let n=0;n<p.partes;n++){
+      if(rodada!==_nuvem.rodada) throw new Error('envio cancelado');
+      if(p.enviadas.includes(n)) continue;
+      _nuvem.progresso = 'enviando '+(p.enviadas.length+1)+' de '+p.partes+'...'; atualizarUINuvem();
+      const corpo = { p_chave:p.chave, p_envio:p.envio, p_n:n, p_dados:p.b64.slice(n*NUVEM_PARTE, (n+1)*NUVEM_PARTE) };
       let ok = false, ultErro;
       for(let t=1;t<=3 && !ok;t++){
         try{ await nuvemRpc('gestor_nuvem_parte', corpo); ok = true; }
-        catch(e){ ultErro = e; await new Promise(r=>setTimeout(r, 1500*t)); }
+        catch(e){ ultErro = e; if(t<3) await new Promise(r=>setTimeout(r, 3000*t)); }
       }
       if(!ok) throw ultErro;
+      p.enviadas.push(n);
     }
-    const resumo = Object.assign({}, v.resumo, { fmt:pac.fmt, bytes:txt.length });
-    await nuvemRpc('gestor_nuvem_concluir', { p_chave:chave, p_envio:envio, p_partes:partes, p_tamanho:bytes.length,
-      p_resumo:resumo, p_versao:APP_VERSAO, p_lic:(typeof _lic!=='undefined' && _lic.id)||'', p_loja:(DB.settings&&DB.settings.storeName)||'' });
-    _nuvem.ultimoEm = Date.now(); _nuvem.versaoEnviada = versao;
-    try{ localStorage.setItem(K_NUVEM.ultimo, String(_nuvem.ultimoEm)); if(hash) localStorage.setItem(K_NUVEM.hash, hash); }catch(e){}
+    _nuvem.progresso = 'conferindo...'; atualizarUINuvem();
+    try{
+      await nuvemRpc('gestor_nuvem_concluir', { p_chave:p.chave, p_envio:p.envio, p_partes:p.partes, p_tamanho:p.tamanho,
+        p_resumo:p.resumo, p_versao:APP_VERSAO, p_lic:(typeof _lic!=='undefined' && _lic.id)||'', p_loja:(DB.settings&&DB.settings.storeName)||'' });
+    }catch(e){
+      if(/faltam partes/i.test(String(e&&e.message))) _nuvem.pendente = null;   // pedaços sumiram no banco: recomeça
+      throw e;
+    }
+    _nuvem.pendente = null;
+    _nuvem.ultimoEm = Date.now(); _nuvem.proximaTentativa = 0;
+    _nuvem.versaoEnviada = p.versao;
+    try{ localStorage.setItem(K_NUVEM.ultimo, String(_nuvem.ultimoEm)); if(p.hash) localStorage.setItem(K_NUVEM.hash, p.hash); }catch(e){}
     return true;
   }catch(e){
     console.error('Cópia na internet falhou', e);
-    _nuvem.erro = 'Não consegui mandar a cópia para a internet ('+String(e&&e.message||e)+'). Tento de novo depois.';
-    _nuvem.ultimoEm = Math.max(_nuvem.ultimoEm, Date.now() - NUVEM_INTERVALO_MS + 5*60*1000); // nova tentativa em ~5 min
+    _nuvem.erro = 'Não consegui mandar a cópia para a internet ('+String(e&&e.message||e)+'). Tento de novo em 5 minutos.';
+    _nuvem.proximaTentativa = Date.now() + 5*60*1000;
     return false;
   }finally{
-    _nuvem.enviando = false; _nuvem.progresso = ''; atualizarUINuvem();
+    if(rodada===_nuvem.rodada){ _nuvem.enviando = false; _nuvem.progresso = ''; }
+    atualizarUINuvem();
   }
+}
+function nuvemAtrasada(){
+  if(!temDadosNoDB()) return false;
+  return !_nuvem.ultimoEm || (Date.now()-_nuvem.ultimoEm) > NUVEM_ATRASO_AVISO_MS;
+}
+function verificarAtrasoNuvem(tentativa){
+  if(!nuvemAtrasada() || _nuvem.enviando) return;
+  const hoje = todayISODate();
+  if(localStorage.getItem('pc_nuvem_aviso_atraso')===hoje) return;
+  if(document.getElementById('licTela') || document.querySelector('#modalRoot .modal-bg')){
+    if((tentativa||0)<120) setTimeout(()=>verificarAtrasoNuvem((tentativa||0)+1), 5000);
+    return;
+  }
+  try{ localStorage.setItem('pc_nuvem_aviso_atraso', hoje); }catch(e){}
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg"><div class="modal" style="max-width:540px;">
+      <h3>☁️ A cópia na internet está atrasada</h3>
+      <p>${_nuvem.ultimoEm ? 'A última cópia na internet foi em <strong>'+fmtDataHoraAuto(_nuvem.ultimoEm)+'</strong>.' : 'Ainda não foi feita nenhuma cópia na internet neste computador.'}</p>
+      ${_nuvem.erro ? '<p class="small-note" style="color:var(--vermelho)">'+escapeHtml(_nuvem.erro)+'</p>' : ''}
+      <p class="muted">Confira se a internet está funcionando. O gestor continua tentando sozinho.</p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" onclick="closeModal()">Fechar</button>
+        <button class="btn btn-primary" onclick="closeModal(); enviarNuvem(true).then(ok=>showToast(ok?'✅ Cópia enviada para a internet.':(_nuvem.erro||'Não consegui enviar agora.'), 7000))">☁️ Tentar agora</button>
+      </div>
+    </div></div>`;
 }
 async function iniciarNuvem(){
   await nuvemCarregarCodigo();
   if(temDadosNoDB()) await nuvemGarantirCodigo();
   setInterval(()=>enviarNuvem(false), 5*60*1000);
-  window.addEventListener('online', ()=>setTimeout(()=>enviarNuvem(false), 20000));
+  setInterval(()=>{ atualizarUINuvem(); verificarAtrasoNuvem(); }, 10*60*1000);
+  setTimeout(()=>verificarAtrasoNuvem(), 5*60*1000);   // dá tempo do 1º envio do dia antes de avisar
+  window.addEventListener('online', ()=>{ _nuvem.proximaTentativa = 0; setTimeout(()=>enviarNuvem(false), 20000); });
   // 1º envio do dia, 1 minuto depois de abrir
   const ult = _nuvem.ultimoEm ? toLocalDateStr(new Date(_nuvem.ultimoEm)) : '';
   if(ult !== todayISODate()) setTimeout(()=>enviarNuvem(true), 60000);
@@ -8354,6 +8417,7 @@ function atualizarUINuvem(){
   const b = document.getElementById('nuvemBadge');
   if(b){
     if(_nuvem.enviando){ b.style.display='inline-flex'; b.style.background=''; b.style.color=''; b.textContent='☁️ Enviando cópia...'; }
+    else if(nuvemAtrasada() && temDadosNoDB()){ b.style.display='inline-flex'; b.style.background='rgba(178,64,47,0.5)'; b.style.color='#fff'; b.textContent='☁️ Cópia atrasada'; }
     else if(_nuvem.erro){ b.style.display='inline-flex'; b.style.background='rgba(178,64,47,0.3)'; b.style.color='#ffb3a3'; b.textContent='☁️ Internet: falhou'; }
     else if(_nuvem.ultimoEm){ b.style.display='inline-flex'; b.style.background=''; b.style.color=''; const d = new Date(_nuvem.ultimoEm); b.textContent='☁️ Internet '+(toLocalDateStr(d)===todayISODate() ? '' : d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' ')+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); }
     else b.style.display='none';
