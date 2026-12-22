@@ -1,10 +1,11 @@
 {
-  "versao": "2.7.0",
+  "versao": "2.7.1",
   "data": "2026-12-22",
   "instalador": "https://github.com/serfico21-arch/pdv/raw/main/FCostaGestor-Instalador.exe",
   "html": "https://github.com/serfico21-arch/pdv/raw/main/fcosta-gestor.html",
-  "sha256": "92907b0244e5b216ec8dc41fabe9a3e7e281d2252f8b753319feb0525f55f0fa",
+  "sha256": "a1fff1854556c54ea89ba7f565249f904a7b00185db54df6a66eaccf4032fba8",
   "notas": [
+    "Avisos da FCosta: quando houver um recado para a loja, aparece uma faixa amarela piscando devagar no topo. Depois de ler, clique em \"Estou ciente\" e ela some",
     "O gestor agora abre sempre no Google Chrome (o atalho da área de trabalho foi trocado). Se for aberto em outro navegador, aparece um aviso amarelo, porque cada navegador guarda dados diferentes",
     "Cópia na internet mais forte: se a internet cair no meio, o gestor continua de onde parou (não fica mais travado \"enviando\") e manda em pedaços menores",
     "Aviso grande quando a cópia na internet ficar atrasada mais de 1 dia, com botão para tentar de novo",
