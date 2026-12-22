@@ -7904,6 +7904,7 @@ function fazerBackupAutomatico(forcar){
     try{
       const txt = await gravarSnapshot(['auto','dia']);
       await escreverNaPasta(txt, todayISODate());
+      if(_autoStatus.pasta!=='ok') baixarBackupDoDiaSemPasta(txt);   // 2.7.0: sem pasta ativa, salva 1x por dia em Downloads
       if(_autoVersao===versao) _autoSujo = false;
       _autoStatus.ultimoEm = Date.now(); _autoStatus.erro = null;
     }catch(e){
@@ -7952,7 +7953,7 @@ function renderAutoBackupBox(){
     pastaHtml = `<div class="small-note" style="color:var(--vermelho)">📁 Não consegui gravar na pasta (pode estar cheia, removida ou sem permissão).</div>
       <button class="btn btn-primary btn-sm" style="margin-top:6px;" onclick="escolherPastaBackup()">Escolher outra pasta</button>`;
   }else{
-    pastaHtml = `<div class="small-note">📁 <strong>Recomendado:</strong> escolha uma pasta do computador (ex.: crie uma pasta <span class="mono">Backup FCosta</span> em Documentos ou num pen-drive) para o sistema gravar uma cópia por dia fora do navegador.</div>
+    pastaHtml = `<div class="small-note">📁 <strong>Recomendado:</strong> escolha uma pasta do computador (o instalador já cria a pasta <span class="mono">C:\\Backup FCosta</span>; escolha ela) para o sistema gravar uma cópia por dia fora do navegador.</div>
       <button class="btn btn-primary btn-sm" style="margin-top:6px;" onclick="escolherPastaBackup()">📁 Escolher pasta de backup</button>`;
   }
   return `
@@ -7991,6 +7992,67 @@ async function reativarPastaBackup(){
     else showToast('Permissão negada.');
   }catch(e){ console.error(e); showToast('Não foi possível reativar a pasta. Escolha-a novamente.'); }
   atualizarUIAutoBackup();
+}
+
+/* ---- 2.7.0: pasta de backup automática ----
+   - O instalador cria a pasta C:\Backup FCosta.
+   - Ao abrir, se a pasta ainda não foi escolhida, o gestor pede (uma vez só; depois grava sozinho).
+   - Se o navegador pedir permissão de novo, o gestor pede sozinho no 1º clique do dia.
+   - Enquanto não houver pasta ativa, salva 1 backup por dia na pasta Downloads. */
+const K_PASTA_DOWNLOAD = 'pc_backup_download_dia';
+function baixarBackupDoDiaSemPasta(txt){
+  try{
+    const hoje = todayISODate();
+    if(localStorage.getItem(K_PASTA_DOWNLOAD)===hoje) return;
+    if(!txt || txt.length<20 || !temDadosNoDB()) return;
+    const blob = new Blob([txt], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'backup-auto-fcosta-'+hoje+'.json';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(()=>URL.revokeObjectURL(url), 60000);
+    localStorage.setItem(K_PASTA_DOWNLOAD, hoje);
+    showToast('💾 Backup de hoje salvo na pasta Downloads. Para salvar sozinho numa pasta própria, escolha a pasta de backup.', 7000);
+  }catch(e){ console.error('Backup em Downloads falhou', e); }
+}
+function iniciarPastaAutomatica(){
+  if(!window.showDirectoryPicker) return;
+  if(_autoStatus.pasta==='permissao'){
+    // a permissão do navegador precisa de um clique: pede sozinho no 1º clique ou tecla
+    const pedir = async ()=>{
+      document.removeEventListener('pointerdown', pedir, true);
+      document.removeEventListener('keydown', pedir, true);
+      try{
+        const r = await _dirHandle.requestPermission({mode:'readwrite'});
+        if(r==='granted'){ _autoStatus.pasta='ok'; await fazerBackupAutomatico(true); showToast('✅ Pasta de backup ativa: '+(_dirHandle.name||''), 4000); }
+      }catch(e){ console.error(e); }
+      atualizarUIAutoBackup();
+    };
+    document.addEventListener('pointerdown', pedir, true);
+    document.addEventListener('keydown', pedir, true);
+  }else if(_autoStatus.pasta==='nenhuma'){
+    setTimeout(()=>oferecerPastaBackup(0), 4000);
+  }
+}
+function oferecerPastaBackup(tentativa){
+  if(_autoStatus.pasta!=='nenhuma') return;
+  if(document.getElementById('licTela') || document.querySelector('#modalRoot .modal-bg')){
+    if(tentativa<300) setTimeout(()=>oferecerPastaBackup(tentativa+1), 2000);
+    return;
+  }
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg"><div class="modal" style="max-width:560px;">
+      <h3>📁 Escolha a pasta do backup automático</h3>
+      <p>Faça isso <strong>uma vez só</strong>. Depois o gestor grava o backup sozinho nessa pasta, todo dia.</p>
+      <div class="small-note" style="margin-bottom:12px;">
+        Na janela que vai abrir, clique em <strong>Este Computador</strong> &gt; <strong>Disco (C:)</strong> &gt; <strong>Backup FCosta</strong> e depois em <strong>Selecionar pasta</strong>. Se o navegador perguntar, clique em <strong>Permitir</strong> (ou "Permitir em todas as visitas").<br>
+        Não tem a pasta? Crie uma pasta nova com o nome <strong>Backup FCosta</strong> e escolha ela.
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" onclick="closeModal()">Depois</button>
+        <button class="btn btn-primary" onclick="closeModal(); escolherPastaBackup()">📁 Escolher pasta agora</button>
+      </div>
+    </div></div>`;
 }
 
 async function lerCopiaAutomatica(key){
@@ -8098,6 +8160,7 @@ async function iniciarBackupAutomatico(){
       _autoStatus.pasta = (await h.queryPermission({mode:'readwrite'}))==='granted' ? 'ok' : 'permissao';
     }
   }catch(e){ console.error(e); }
+  iniciarPastaAutomatica();
   setInterval(()=>fazerBackupAutomatico(false), AUTO_INTERVALO_MS);
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='hidden') fazerBackupAutomatico(false); });
   window.addEventListener('pagehide', ()=>{ fazerBackupAutomatico(false); });
@@ -8140,19 +8203,29 @@ async function iniciarBackupAutomatico(){
    ================================================================ */
 const NUVEM_URL = 'https://avvhnajfczdedlydkcrb.supabase.co/rest/v1/rpc/';
 const NUVEM_KEY = 'sb_publishable_y3y3sLLFrm5HrXDa2ttGTA_dl8vouP7';
-const NUVEM_PARTE = 1500000;               // tamanho de cada parte (caracteres)
+const NUVEM_PARTE = 500000;                // tamanho de cada parte (caracteres) — 2.7.0: menor, para internet fraca
+const NUVEM_TIMEOUT_MS = 90*1000;          // 2.7.0: cada pedido espera no máximo 90 s (antes podia travar para sempre)
+const NUVEM_ATRASO_AVISO_MS = 24*60*60*1000; // 2.7.0: aviso grande se a última cópia passar de 1 dia
 const NUVEM_INTERVALO_MS = 30*60*1000;     // no máximo 1 envio a cada 30 min (fora fechar caixa / botão)
 const K_NUVEM = { chave:'pc_nuvem_chave', hash:'pc_nuvem_hash', ultimo:'pc_nuvem_ultimo', novo:'pc_nuvem_instalacao_nova' };
-let _nuvem = { chave:'', enviando:false, ultimoEm:0, erro:null, versaoEnviada:-1, progresso:'' };
+let _nuvem = { chave:'', enviando:false, enviandoDesde:0, ultimoEm:0, erro:null, versaoEnviada:-1, progresso:'', proximaTentativa:0, pendente:null, rodada:0 };
 
 async function nuvemRpc(fn, corpo){
-  const r = await fetch(NUVEM_URL+fn, { method:'POST', headers:{ apikey:NUVEM_KEY, 'Content-Type':'application/json' }, body:JSON.stringify(corpo) });
-  const txt = await r.text();
-  if(!r.ok){
-    let msg = txt; try{ const j = JSON.parse(txt); msg = j.message || j.hint || txt; }catch(e){}
-    throw new Error(msg || ('erro '+r.status));
-  }
-  return txt ? JSON.parse(txt) : null;
+  const ctrl = (typeof AbortController==='function') ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(()=>ctrl.abort(), NUVEM_TIMEOUT_MS) : null;
+  try{
+    const r = await fetch(NUVEM_URL+fn, { method:'POST', headers:{ apikey:NUVEM_KEY, 'Content-Type':'application/json' }, body:JSON.stringify(corpo), signal: ctrl ? ctrl.signal : undefined });
+    const txt = await r.text();
+    if(!r.ok){
+      let msg = txt; try{ const j = JSON.parse(txt); msg = j.message || j.hint || txt; }catch(e){}
+      throw new Error(msg || ('erro '+r.status));
+    }
+    return txt ? JSON.parse(txt) : null;
+  }catch(e){
+    if(e && e.name==='AbortError') throw new Error('a internet demorou demais para responder');
+    if(e && e.name==='TypeError') throw new Error('sem conexão com a internet');
+    throw e;
+  }finally{ if(timer) clearTimeout(timer); }
 }
 function nuvemNovoCodigo(){
   const al = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', r = new Uint8Array(20);
@@ -8209,61 +8282,114 @@ function nuvemPodeEnviar(){
   if(!temDadosNoDB()) return false;                                       // nunca manda cópia vazia
   return true;
 }
-/* forcar=true: fechar caixa / botão "Enviar agora" */
+/* forcar=true: fechar caixa / botão "Enviar agora"
+   2.7.0: se a internet cair no meio, guarda o envio "pendente" e continua dos pedaços que faltam
+   (antes recomeçava do zero e podia ficar travado em "enviando" para sempre). */
+async function nuvemPrepararEnvio(forcar){
+  const chave = await nuvemGarantirCodigo();
+  const txt = JSON.stringify(montarBackupJSON());
+  const v = validarBackup(JSON.parse(txt));
+  if(!v.ok) throw new Error(v.erro);
+  const hash = await nuvemHash(txt);
+  if(!forcar && hash && hash===localStorage.getItem(K_NUVEM.hash)) return null;   // nada mudou desde o último envio
+  const pac = await empacotarTexto(txt);
+  const bytes = pac.fmt==='gz' ? new Uint8Array(pac.data) : new TextEncoder().encode(txt);
+  const b64 = nuvemBytesParaB64(bytes);
+  return { chave, hash, b64, tamanho:bytes.length, partes:Math.max(1, Math.ceil(b64.length/NUVEM_PARTE)),
+    envio:'E'+Date.now().toString(36)+Math.random().toString(36).slice(2,8), enviadas:[], criado:Date.now(),
+    resumo:Object.assign({}, v.resumo, { fmt:pac.fmt, bytes:txt.length }) };
+}
 async function enviarNuvem(forcar){
+  // trava de segurança: se um envio ficou "enviando" mais de 20 min, libera
+  if(_nuvem.enviando && Date.now()-_nuvem.enviandoDesde > 20*60*1000){ _nuvem.enviando = false; _nuvem.rodada++; }
   if(!nuvemPodeEnviar()) return false;
   if(!forcar){
-    if(_nuvem.versaoEnviada===_autoVersao) return false;
-    if(Date.now() - _nuvem.ultimoEm < NUVEM_INTERVALO_MS) return false;
+    if(_nuvem.versaoEnviada===_autoVersao && !_nuvem.pendente) return false;
+    if(Date.now() < _nuvem.proximaTentativa) return false;
+    if(!_nuvem.pendente && Date.now() - _nuvem.ultimoEm < NUVEM_INTERVALO_MS) return false;
   }
-  if(navigator.onLine===false){ _nuvem.erro = 'Sem internet agora. Tento de novo depois.'; atualizarUINuvem(); return false; }
-  _nuvem.enviando = true; _nuvem.erro = null; _nuvem.progresso = 'preparando...'; atualizarUINuvem();
+  if(navigator.onLine===false){ _nuvem.erro = 'Sem internet agora. Tento de novo quando a internet voltar.'; atualizarUINuvem(); return false; }
+  const rodada = ++_nuvem.rodada;
+  _nuvem.enviando = true; _nuvem.enviandoDesde = Date.now(); _nuvem.erro = null; _nuvem.progresso = 'preparando...'; atualizarUINuvem();
   const versao = _autoVersao;
   try{
-    const chave = await nuvemGarantirCodigo();
-    const obj = montarBackupJSON();
-    const txt = JSON.stringify(obj);
-    const v = validarBackup(JSON.parse(txt));
-    if(!v.ok) throw new Error(v.erro);
-    const hash = await nuvemHash(txt);
-    if(!forcar && hash && hash===localStorage.getItem(K_NUVEM.hash)){
-      _nuvem.versaoEnviada = versao; return false;     // nada mudou desde o último envio
+    let p = _nuvem.pendente;
+    // envio pendente velho (mais de 90 min) ou de outro código: começa um novo
+    if(p && (Date.now()-p.criado > 90*60*1000 || p.chave!==_nuvem.chave)) p = _nuvem.pendente = null;
+    if(!p){
+      p = await nuvemPrepararEnvio(forcar);
+      if(!p){ _nuvem.versaoEnviada = versao; return false; }
+      p.versao = versao;
+      _nuvem.pendente = p;
     }
-    const pac = await empacotarTexto(txt);
-    const bytes = pac.fmt==='gz' ? new Uint8Array(pac.data) : new TextEncoder().encode(txt);
-    const b64 = nuvemBytesParaB64(bytes);
-    const partes = Math.max(1, Math.ceil(b64.length/NUVEM_PARTE));
-    const envio = 'E'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-    for(let n=0;n<partes;n++){
-      _nuvem.progresso = 'enviando '+(n+1)+' de '+partes+'...'; atualizarUINuvem();
-      const corpo = { p_chave:chave, p_envio:envio, p_n:n, p_dados:b64.slice(n*NUVEM_PARTE, (n+1)*NUVEM_PARTE) };
+    for(let n=0;n<p.partes;n++){
+      if(rodada!==_nuvem.rodada) throw new Error('envio cancelado');
+      if(p.enviadas.includes(n)) continue;
+      _nuvem.progresso = 'enviando '+(p.enviadas.length+1)+' de '+p.partes+'...'; atualizarUINuvem();
+      const corpo = { p_chave:p.chave, p_envio:p.envio, p_n:n, p_dados:p.b64.slice(n*NUVEM_PARTE, (n+1)*NUVEM_PARTE) };
       let ok = false, ultErro;
       for(let t=1;t<=3 && !ok;t++){
         try{ await nuvemRpc('gestor_nuvem_parte', corpo); ok = true; }
-        catch(e){ ultErro = e; await new Promise(r=>setTimeout(r, 1500*t)); }
+        catch(e){ ultErro = e; if(t<3) await new Promise(r=>setTimeout(r, 3000*t)); }
       }
       if(!ok) throw ultErro;
+      p.enviadas.push(n);
     }
-    const resumo = Object.assign({}, v.resumo, { fmt:pac.fmt, bytes:txt.length });
-    await nuvemRpc('gestor_nuvem_concluir', { p_chave:chave, p_envio:envio, p_partes:partes, p_tamanho:bytes.length,
-      p_resumo:resumo, p_versao:APP_VERSAO, p_lic:(typeof _lic!=='undefined' && _lic.id)||'', p_loja:(DB.settings&&DB.settings.storeName)||'' });
-    _nuvem.ultimoEm = Date.now(); _nuvem.versaoEnviada = versao;
-    try{ localStorage.setItem(K_NUVEM.ultimo, String(_nuvem.ultimoEm)); if(hash) localStorage.setItem(K_NUVEM.hash, hash); }catch(e){}
+    _nuvem.progresso = 'conferindo...'; atualizarUINuvem();
+    try{
+      await nuvemRpc('gestor_nuvem_concluir', { p_chave:p.chave, p_envio:p.envio, p_partes:p.partes, p_tamanho:p.tamanho,
+        p_resumo:p.resumo, p_versao:APP_VERSAO, p_lic:(typeof _lic!=='undefined' && _lic.id)||'', p_loja:(DB.settings&&DB.settings.storeName)||'' });
+    }catch(e){
+      if(/faltam partes/i.test(String(e&&e.message))) _nuvem.pendente = null;   // pedaços sumiram no banco: recomeça
+      throw e;
+    }
+    _nuvem.pendente = null;
+    _nuvem.ultimoEm = Date.now(); _nuvem.proximaTentativa = 0;
+    _nuvem.versaoEnviada = p.versao;
+    try{ localStorage.setItem(K_NUVEM.ultimo, String(_nuvem.ultimoEm)); if(p.hash) localStorage.setItem(K_NUVEM.hash, p.hash); }catch(e){}
     return true;
   }catch(e){
     console.error('Cópia na internet falhou', e);
-    _nuvem.erro = 'Não consegui mandar a cópia para a internet ('+String(e&&e.message||e)+'). Tento de novo depois.';
-    _nuvem.ultimoEm = Math.max(_nuvem.ultimoEm, Date.now() - NUVEM_INTERVALO_MS + 5*60*1000); // nova tentativa em ~5 min
+    _nuvem.erro = 'Não consegui mandar a cópia para a internet ('+String(e&&e.message||e)+'). Tento de novo em 5 minutos.';
+    _nuvem.proximaTentativa = Date.now() + 5*60*1000;
     return false;
   }finally{
-    _nuvem.enviando = false; _nuvem.progresso = ''; atualizarUINuvem();
+    if(rodada===_nuvem.rodada){ _nuvem.enviando = false; _nuvem.progresso = ''; }
+    atualizarUINuvem();
   }
+}
+function nuvemAtrasada(){
+  if(!temDadosNoDB()) return false;
+  return !_nuvem.ultimoEm || (Date.now()-_nuvem.ultimoEm) > NUVEM_ATRASO_AVISO_MS;
+}
+function verificarAtrasoNuvem(tentativa){
+  if(!nuvemAtrasada() || _nuvem.enviando) return;
+  const hoje = todayISODate();
+  if(localStorage.getItem('pc_nuvem_aviso_atraso')===hoje) return;
+  if(document.getElementById('licTela') || document.querySelector('#modalRoot .modal-bg')){
+    if((tentativa||0)<120) setTimeout(()=>verificarAtrasoNuvem((tentativa||0)+1), 5000);
+    return;
+  }
+  try{ localStorage.setItem('pc_nuvem_aviso_atraso', hoje); }catch(e){}
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg"><div class="modal" style="max-width:540px;">
+      <h3>☁️ A cópia na internet está atrasada</h3>
+      <p>${_nuvem.ultimoEm ? 'A última cópia na internet foi em <strong>'+fmtDataHoraAuto(_nuvem.ultimoEm)+'</strong>.' : 'Ainda não foi feita nenhuma cópia na internet neste computador.'}</p>
+      ${_nuvem.erro ? '<p class="small-note" style="color:var(--vermelho)">'+escapeHtml(_nuvem.erro)+'</p>' : ''}
+      <p class="muted">Confira se a internet está funcionando. O gestor continua tentando sozinho.</p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" onclick="closeModal()">Fechar</button>
+        <button class="btn btn-primary" onclick="closeModal(); enviarNuvem(true).then(ok=>showToast(ok?'✅ Cópia enviada para a internet.':(_nuvem.erro||'Não consegui enviar agora.'), 7000))">☁️ Tentar agora</button>
+      </div>
+    </div></div>`;
 }
 async function iniciarNuvem(){
   await nuvemCarregarCodigo();
   if(temDadosNoDB()) await nuvemGarantirCodigo();
   setInterval(()=>enviarNuvem(false), 5*60*1000);
-  window.addEventListener('online', ()=>setTimeout(()=>enviarNuvem(false), 20000));
+  setInterval(()=>{ atualizarUINuvem(); verificarAtrasoNuvem(); }, 10*60*1000);
+  setTimeout(()=>verificarAtrasoNuvem(), 5*60*1000);   // dá tempo do 1º envio do dia antes de avisar
+  window.addEventListener('online', ()=>{ _nuvem.proximaTentativa = 0; setTimeout(()=>enviarNuvem(false), 20000); });
   // 1º envio do dia, 1 minuto depois de abrir
   const ult = _nuvem.ultimoEm ? toLocalDateStr(new Date(_nuvem.ultimoEm)) : '';
   if(ult !== todayISODate()) setTimeout(()=>enviarNuvem(true), 60000);
@@ -8291,6 +8417,7 @@ function atualizarUINuvem(){
   const b = document.getElementById('nuvemBadge');
   if(b){
     if(_nuvem.enviando){ b.style.display='inline-flex'; b.style.background=''; b.style.color=''; b.textContent='☁️ Enviando cópia...'; }
+    else if(nuvemAtrasada() && temDadosNoDB()){ b.style.display='inline-flex'; b.style.background='rgba(178,64,47,0.5)'; b.style.color='#fff'; b.textContent='☁️ Cópia atrasada'; }
     else if(_nuvem.erro){ b.style.display='inline-flex'; b.style.background='rgba(178,64,47,0.3)'; b.style.color='#ffb3a3'; b.textContent='☁️ Internet: falhou'; }
     else if(_nuvem.ultimoEm){ b.style.display='inline-flex'; b.style.background=''; b.style.color=''; const d = new Date(_nuvem.ultimoEm); b.textContent='☁️ Internet '+(toLocalDateStr(d)===todayISODate() ? '' : d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' ')+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); }
     else b.style.display='none';
@@ -8451,7 +8578,7 @@ async function nuvemAdminListar(){
 /* ================================================================
    ATUALIZAÇÕES — verifica no GitHub se existe versão mais nova
    ================================================================ */
-const APP_VERSAO = '2.6.10';
+const APP_VERSAO = '2.7.0';
 const URL_VERSAO = 'https://raw.githubusercontent.com/serfico21-arch/pdv/main/versao.json';
 const URL_REPO_OK = 'https://github.com/serfico21-arch/pdv/';
 let _upd = { checando:false, ultima:null, info:null, erro:null, avisou:false };
@@ -9405,10 +9532,38 @@ async function devolverVendasPerdidas(){
   renderContent();
   iniciarBackupAutomatico();
   iniciarNuvem();
+  avisarSeNaoForChrome();
   iniciarVerificacaoAtualizacao();
   mostrarVersaoNoTopo();
   setTimeout(()=>mostrarVersaoAtualizada(false), 1200);
 })();
+/* ---- 2.7.0: o gestor deve abrir sempre no Google Chrome ----
+   Os dados ficam guardados DENTRO do navegador. Se abrir no Edge (ou outro), aparecem outros dados.
+   Aqui só AVISA: não impede de ver nem de salvar o que estiver aberto. */
+function nomeDoNavegador(){
+  const ua = navigator.userAgent || '';
+  if(/Edg\//.test(ua)) return 'Microsoft Edge';
+  if(/OPR\/|Opera/.test(ua)) return 'Opera';
+  if(/Firefox\//.test(ua)) return 'Firefox';
+  if(navigator.brave) return 'Brave';
+  const marcas = (navigator.userAgentData && navigator.userAgentData.brands) || [];
+  if(marcas.some(m=>/Google Chrome/.test(m.brand))) return 'Google Chrome';
+  if(marcas.length && !marcas.some(m=>/Chrom/.test(m.brand))) return 'outro navegador';
+  if(/Chrome\//.test(ua) && /Google Inc/.test(navigator.vendor||'')) return 'Google Chrome';
+  return 'outro navegador';
+}
+function avisarSeNaoForChrome(){
+  const nome = nomeDoNavegador();
+  if(nome==='Google Chrome') return;
+  try{ if(sessionStorage.getItem('pc_aviso_chrome')==='1') return; }catch(e){}
+  const d = contarDados(DB);
+  const el = document.createElement('div'); el.id = 'avisoChrome';
+  el.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:9000;background:#eed600;color:#14206b;padding:12px 16px;font:600 15px/1.4 system-ui,sans-serif;display:flex;gap:12px;align-items:center;flex-wrap:wrap;box-shadow:0 -4px 16px rgba(0,0,0,.25)';
+  el.innerHTML = '<span style="font-size:24px">⚠️</span><span style="flex:1;min-width:240px">O gestor está aberto no <strong>'+escapeHtml(nome)+'</strong>. Ele deve abrir sempre no <strong>Google Chrome</strong>: cada navegador guarda dados diferentes. '
+    + 'Aqui tem: '+escapeHtml(fmtResumoDados(d))+'. Feche esta janela e abra pelo atalho <strong>FCosta Gestor</strong> da área de trabalho. Se o atalho abrir aqui de novo, instale o gestor outra vez.</span>'
+    + '<button class="btn btn-primary btn-sm" onclick="try{sessionStorage.setItem(\'pc_aviso_chrome\',\'1\')}catch(e){}; this.parentNode.remove()">Entendi</button>';
+  document.body.appendChild(el);
+}
 /* ---- Versão grande e destacada: no topo sempre, e uma janela grande quando o gestor é atualizado ---- */
 function mostrarVersaoNoTopo(){
   const b = document.getElementById('versaoBadge'); if(b) b.textContent = 'Versão ' + APP_VERSAO;
