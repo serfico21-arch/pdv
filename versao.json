@@ -1,15 +1,10 @@
 {
-  "versao": "2.7.3",
-  "data": "2026-12-22",
+  "versao": "2.7.4",
+  "data": "2026-12-23",
   "instalador": "https://github.com/serfico21-arch/pdv/raw/main/FCostaGestor-Instalador.exe",
   "html": "https://github.com/serfico21-arch/pdv/raw/main/fcosta-gestor.html",
-  "sha256": "554fd478c59cdfe295cf7fb112f97e798192cf864e069caef7030733387a51c6",
+  "sha256": "42fa91a3627a20eee03322ee23e0889158c9a6f5cd44f5d356a8ed9167e984c2",
   "notas": [
-    "Correção importante: se o gestor fosse aberto com outra janela dele já aberta, o nome da loja, os usuários e o Pix podiam sumir. Isso não acontece mais",
-    "Se a configuração da sua loja sumiu, o gestor procura uma cópia boa ao abrir e pergunta se quer trazer de volta. Vendas, estoque e preços não mudam",
-    "O gestor agora mostra o nome do SEU mercado no topo, no cupom, nos relatórios e nos arquivos de backup. O fabricante aparece só pequeno, no rodapé",
-    "O ícone da área de trabalho mudou de nome e de desenho: agora se chama \"Gestor do Mercado\". O ícone antigo sai sozinho. É o mesmo gestor, com os mesmos dados",
-    "Sua pasta de backup continua a mesma. Os backups antigos continuam valendo e não são renomeados",
-    "Se o nome do mercado não aparecer no topo, preencha em Cadastros, Dados da Loja, \"Nome do mercado\". Ali também dá para enviar a logo"
+    "Botão \"☁️ Buscar na nuvem\" no topo: a loja traz de volta as vendas, o estoque e os cadastros dela guardados na internet. Pede a senha do administrador da loja (a mesma de Cadastros) e pergunta antes de trocar os dados"
   ]
 }
