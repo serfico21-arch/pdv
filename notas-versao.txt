@@ -1,1 +1,1 @@
-Botão "☁️ Buscar na nuvem" no topo da tela inicial: traz os dados de volta da cópia na internet. Pede o código da loja (FCN-) e pergunta antes de trocar qualquer dado
+Botão "☁️ Buscar na nuvem" no topo: a loja traz de volta as vendas, o estoque e os cadastros dela guardados na internet. Pede a senha do administrador da loja (a mesma de Cadastros) e pergunta antes de trocar os dados
