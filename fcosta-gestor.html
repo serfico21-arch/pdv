@@ -2647,6 +2647,7 @@ tr:last-child td{border-bottom:none;}
         <span class="lock-badge" id="autoBackupBadge" style="display:none;" title="Cópia automática de segurança dos dados"></span>
         <span class="lock-badge" id="nuvemBadge" style="display:none; cursor:pointer;" onclick="abrirCardNuvem()" title="Cópia de segurança na internet"></span>
         <span class="lock-badge" id="lockIndicator">🔒 Área protegida bloqueada</span>
+        <button class="btn btn-ghost btn-sm" style="color:#fff;border-color:rgba(255,255,255,0.3);" onclick="abrirBuscarNuvemLoja()" title="Trazer de volta os dados desta loja guardados na internet (pede a senha do administrador da loja)">☁️ Buscar na nuvem</button>
         <button class="btn btn-ghost btn-sm" id="btnFullscreen" style="color:#fff;border-color:rgba(255,255,255,0.3);" onclick="toggleFullscreen()" title="Tela cheia (F2)">⛶ Tela Cheia</button>
         <button class="btn btn-ghost btn-sm" style="color:#fff;border-color:rgba(255,255,255,0.3);" onclick="abrirManualAjuda()">❓ Ajuda</button>
       </div>
@@ -8559,8 +8560,8 @@ function abrirRecuperarNuvem(){
   document.getElementById('modalRoot').innerHTML = `
     <div class="modal-bg"><div class="modal" style="max-width:600px;">
       <h3>☁️ Recuperar da internet</h3>
-      <p class="muted">Digite o <strong>código da loja</strong> (começa com FCN-). Se este computador já tem um código, ele aparece preenchido.</p>
-      <input id="nuvemCodigoIn" class="mono" style="width:100%; font-size:18px; padding:10px; text-transform:uppercase;" placeholder="FCN-XXXX-XXXX-XXXX-XXXX-XXXX" value="${escapeHtml(_nuvem.chave||'')}">
+      <p class="muted">Digite o <strong>código da loja</strong> (começa com FCN-). Para a loja recuperar sozinha, use o botão <strong>☁️ Buscar na nuvem</strong> no topo, com a senha do administrador da loja.</p>
+      <input id="nuvemCodigoIn" class="mono" style="width:100%; font-size:18px; padding:10px; text-transform:uppercase;" placeholder="FCN-XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off">
       <div style="margin-top:10px;"><button class="btn btn-primary" onclick="nuvemProcurar()">🔎 Procurar cópias</button></div>
       <div id="nuvemLista" style="margin-top:14px;"></div>
       <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal()">Fechar</button></div>
@@ -8644,12 +8645,108 @@ async function nuvemTrazer(i, soArquivo){
   if(_nuvem.chave && DB.settings.nuvemChave!==_nuvem.chave){ DB.settings.nuvemChave = _nuvem.chave; await saveKey(KEYS.settings, DB.settings); }
   try{ localStorage.removeItem(K_NUVEM.hash); }catch(err){}
 }
+/* ================================================================
+   2.7.4 — BUSCAR NA NUVEM (a própria loja recupera)
+   - Só traz a cópia DESTA loja (pelo código guardado neste computador).
+   - Pede a senha do ADMINISTRADOR DA LOJA (a mesma de Cadastros).
+     A senha é conferida com os usuários deste computador e também com os
+     usuários que estão DENTRO da cópia da internet (serve quando os dados
+     do computador sumiram junto com a senha).
+   - Pergunta antes de trocar e guarda "Antes de restaurar".
+   - Sem o código neste computador: só o administrador do gestor recupera.
+   ================================================================ */
+function nuvemSenhaAdmConfere(senha, settings){
+  const us = (settings && settings.usuarios) || [];
+  if(us.some(u=>u && u.papel==='admin' && u.senha && u.senha===senha)) return true;
+  if(!us.length && settings && settings.password && settings.password===senha) return true;
+  return false;
+}
+function abrirBuscarNuvemLoja(){
+  window._nuvemLoja = null;
+  if(!_nuvem.chave){
+    document.getElementById('modalRoot').innerHTML = `
+      <div class="modal-bg"><div class="modal" style="max-width:520px;">
+        <h3>☁️ Buscar na nuvem</h3>
+        <p>Este computador não tem o código da loja (ele some junto quando os dados se perdem).</p>
+        <p class="muted">Chame o administrador do gestor (FCosta): ele consegue trazer os dados de volta.</p>
+        <div class="modal-actions"><button class="btn btn-primary" onclick="closeModal()">Entendi</button></div>
+      </div></div>`;
+    return;
+  }
+  document.getElementById('modalRoot').innerHTML = `
+    <div class="modal-bg"><div class="modal" style="max-width:560px;">
+      <h3>☁️ Buscar na nuvem</h3>
+      <p class="muted">Traz de volta as vendas, o estoque e os cadastros <strong>desta loja</strong> guardados na internet.<br>Digite a <strong>senha do administrador da loja</strong> (a mesma de Cadastros).</p>
+      <form onsubmit="event.preventDefault(); nuvemLojaBuscar();">
+        <input id="nuvemLojaSenha" type="password" autocomplete="off" style="width:100%; font-size:18px; padding:10px;" placeholder="Senha do administrador">
+        <div style="margin-top:10px;"><button class="btn btn-primary" type="submit">🔎 Buscar</button></div>
+      </form>
+      <div id="nuvemLojaRes" style="margin-top:14px;"></div>
+      <div class="modal-actions"><button class="btn btn-ghost" onclick="window._nuvemLoja=null; closeModal()">Fechar</button></div>
+    </div></div>`;
+  setTimeout(()=>{ const i = document.getElementById('nuvemLojaSenha'); if(i) i.focus(); }, 50);
+}
+let _nuvemLojaTentativas = 0;
+async function nuvemLojaBuscar(){
+  const box = document.getElementById('nuvemLojaRes');
+  const inp = document.getElementById('nuvemLojaSenha');
+  const senha = String(inp && inp.value || '');
+  if(!senha){ box.innerHTML = 'Digite a senha.'; return; }
+  if(_nuvemLojaTentativas >= 5){ box.innerHTML = '<div style="color:var(--vermelho)">Muitas tentativas erradas. Feche o gestor e abra de novo para tentar outra vez.</div>'; return; }
+  box.innerHTML = '⏳ Procurando a cópia desta loja...';
+  try{
+    const lista = await nuvemRpc('gestor_nuvem_info', { p_chave:_nuvem.chave }) || [];
+    if(!lista.length){ box.innerHTML = '<div style="color:var(--vermelho)">Não achei cópia desta loja na internet. Chame o administrador do gestor.</div>'; return; }
+    const achadas = { modo:'codigo', chave:_nuvem.chave, lista };
+    const iNova = Math.max(0, lista.findIndex(e=>e.slot==='atual'));
+    const prog = t=>{ box.innerHTML = '⏳ '+escapeHtml(t); };
+    const info = await nuvemBaixarCopia(achadas, lista[iNova], prog);
+    // confere a senha: neste computador OU dentro da cópia
+    if(!nuvemSenhaAdmConfere(senha, DB.settings) && !nuvemSenhaAdmConfere(senha, info.data.settings)){
+      _nuvemLojaTentativas++;
+      if(inp) inp.value = '';
+      box.innerHTML = '<div style="color:var(--vermelho)">Senha errada. É a senha do administrador da loja, a mesma de Cadastros.</div>';
+      return;
+    }
+    _nuvemLojaTentativas = 0;
+    if(inp) inp.value = '';
+    window._nuvemLoja = { achadas, info, i:iNova };
+    const e = lista[iNova];
+    const ant = lista.find(x=>x.slot==='anterior');
+    box.innerHTML = `
+      <button class="btn btn-primary" style="width:100%; font-size:18px; padding:14px; flex-direction:column; gap:4px;" onclick="nuvemLojaTrazer()">☁️ Trazer a cópia de ${nuvemDataTxt(e.salvo_em)}<span style="display:block; font-size:14px; font-weight:600;">${escapeHtml(fmtResumoDados(info.resumo))}</span></button>
+      <div class="small-note" style="margin-top:8px;">Agora neste computador: ${escapeHtml(fmtResumoDados(contarDados(DB)))}.</div>
+      ${ant ? `<div style="margin-top:8px;"><button class="btn btn-ghost btn-sm" onclick="nuvemLojaAnterior()">Usar a cópia anterior (${nuvemDataTxt(ant.salvo_em)})</button></div>` : ''}`;
+  }catch(err){
+    box.innerHTML = '<div style="color:var(--vermelho)">Não consegui trazer: '+escapeHtml(err.message||err)+'. Confira a internet e tente de novo.</div>';
+  }
+}
+async function nuvemLojaAnterior(){
+  const L = window._nuvemLoja; if(!L) return;
+  const box = document.getElementById('nuvemLojaRes');
+  const i = L.achadas.lista.findIndex(x=>x.slot==='anterior'); if(i<0) return;
+  try{
+    const info = await nuvemBaixarCopia(L.achadas, L.achadas.lista[i], t=>{ box.innerHTML='⏳ '+escapeHtml(t); });
+    window._nuvemLoja = { achadas:L.achadas, info, i };
+    nuvemLojaTrazer();
+  }catch(err){ box.innerHTML = '<div style="color:var(--vermelho)">Não consegui trazer: '+escapeHtml(err.message||err)+'</div>'; }
+}
+async function nuvemLojaTrazer(){
+  const L = window._nuvemLoja; if(!L) return;
+  const e = L.achadas.lista[L.i];
+  if(!confirm('Trazer a cópia da internet de '+nuvemDataTxt(e.salvo_em)+'?\n\nAgora neste computador: '+fmtResumoDados(contarDados(DB))+'\nNa cópia: '+fmtResumoDados(L.info.resumo)+'\n\nOs dados de agora serão trocados pelos da cópia (antes, o gestor guarda uma cópia "Antes de restaurar"). Continuar?')) return;
+  window._nuvemLoja = null;
+  closeModal();
+  await aplicarBackupNoSistema(L.info.data, true);
+  if(_nuvem.chave && DB.settings.nuvemChave!==_nuvem.chave){ DB.settings.nuvemChave = _nuvem.chave; await saveKey(KEYS.settings, DB.settings); }
+  try{ localStorage.removeItem(K_NUVEM.hash); }catch(err){}
+}
 function abrirAdminNuvem(){
   document.getElementById('modalRoot').innerHTML = `
     <div class="modal-bg"><div class="modal" style="max-width:820px;">
       <h3>🔐 Administrador do gestor — cópias de todas as lojas</h3>
       <p class="muted">Só para o administrador. Digite a senha (começa com ADM-).</p>
-      <input id="nuvemAdmIn" type="password" class="mono" style="width:100%; font-size:18px; padding:10px;" placeholder="ADM-XXXX-XXXX-XXXX-XXXX" value="${escapeHtml(sessionStorage.getItem('pc_nuvem_adm')||'')}">
+      <input id="nuvemAdmIn" type="password" class="mono" style="width:100%; font-size:18px; padding:10px;" placeholder="ADM-XXXX-XXXX-XXXX-XXXX" autocomplete="off">
       <div style="margin-top:10px;"><button class="btn btn-primary" onclick="nuvemAdminListar()">Ver lojas</button></div>
       <div id="nuvemLista" style="margin-top:14px;"></div>
       <div class="modal-actions"><button class="btn btn-ghost" onclick="closeModal()">Fechar</button></div>
@@ -8662,7 +8759,8 @@ async function nuvemAdminListar(){
   box.innerHTML = '⏳ Procurando...';
   try{
     const lista = await nuvemRpc('gestor_nuvem_admin_lista', { p_senha:senha });
-    try{ sessionStorage.setItem('pc_nuvem_adm', senha); }catch(e){}
+    try{ sessionStorage.removeItem('pc_nuvem_adm'); }catch(e){}
+    document.getElementById('nuvemAdmIn').value = '';
     if(!lista || !lista.length){ box.innerHTML = 'Ainda não há cópias de nenhuma loja.'; return; }
     window._nuvemAchadas = { modo:'admin', senha, lista };
     box.innerHTML = '<div style="margin-bottom:10px;"><button class="btn btn-outline btn-sm" onclick="avisosAdminVer()">📢 Ver avisos enviados</button></div>' + nuvemTabelaCopias(lista, 'admin');
@@ -8815,7 +8913,7 @@ async function avisoCancelar(id){
 /* ================================================================
    ATUALIZAÇÕES — verifica no GitHub se existe versão mais nova
    ================================================================ */
-const APP_VERSAO = '2.7.3';
+const APP_VERSAO = '2.7.4';
 const URL_VERSAO = 'https://raw.githubusercontent.com/serfico21-arch/pdv/main/versao.json';
 const URL_REPO_OK = 'https://github.com/serfico21-arch/pdv/';
 let _upd = { checando:false, ultima:null, info:null, erro:null, avisou:false };
