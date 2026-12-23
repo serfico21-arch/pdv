@@ -1,6 +1,1 @@
-Correção importante: se o gestor fosse aberto com outra janela dele já aberta, o nome da loja, os usuários e o Pix podiam sumir. Isso não acontece mais
-Se a configuração da sua loja sumiu, o gestor procura uma cópia boa ao abrir e pergunta se quer trazer de volta. Vendas, estoque e preços não mudam
-O gestor agora mostra o nome do SEU mercado no topo, no cupom, nos relatórios e nos arquivos de backup. O fabricante aparece só pequeno, no rodapé
-O ícone da área de trabalho mudou de nome e de desenho: agora se chama "Gestor do Mercado". O ícone antigo sai sozinho. É o mesmo gestor, com os mesmos dados
-Sua pasta de backup continua a mesma. Os backups antigos continuam valendo e não são renomeados
-Se o nome do mercado não aparecer no topo, preencha em Cadastros, Dados da Loja, "Nome do mercado". Ali também dá para enviar a logo
+Botão "☁️ Buscar na nuvem" no topo da tela inicial: traz os dados de volta da cópia na internet. Pede o código da loja (FCN-) e pergunta antes de trocar qualquer dado

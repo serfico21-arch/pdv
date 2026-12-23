@@ -2647,6 +2647,7 @@ tr:last-child td{border-bottom:none;}
         <span class="lock-badge" id="autoBackupBadge" style="display:none;" title="Cópia automática de segurança dos dados"></span>
         <span class="lock-badge" id="nuvemBadge" style="display:none; cursor:pointer;" onclick="abrirCardNuvem()" title="Cópia de segurança na internet"></span>
         <span class="lock-badge" id="lockIndicator">🔒 Área protegida bloqueada</span>
+        <button class="btn btn-ghost btn-sm" style="color:#fff;border-color:rgba(255,255,255,0.3);" onclick="abrirRecuperarNuvem()" title="Trazer os dados de volta da cópia na internet (pede o código da loja e confirma antes)">☁️ Buscar na nuvem</button>
         <button class="btn btn-ghost btn-sm" id="btnFullscreen" style="color:#fff;border-color:rgba(255,255,255,0.3);" onclick="toggleFullscreen()" title="Tela cheia (F2)">⛶ Tela Cheia</button>
         <button class="btn btn-ghost btn-sm" style="color:#fff;border-color:rgba(255,255,255,0.3);" onclick="abrirManualAjuda()">❓ Ajuda</button>
       </div>
@@ -8815,7 +8816,7 @@ async function avisoCancelar(id){
 /* ================================================================
    ATUALIZAÇÕES — verifica no GitHub se existe versão mais nova
    ================================================================ */
-const APP_VERSAO = '2.7.3';
+const APP_VERSAO = '2.7.4';
 const URL_VERSAO = 'https://raw.githubusercontent.com/serfico21-arch/pdv/main/versao.json';
 const URL_REPO_OK = 'https://github.com/serfico21-arch/pdv/';
 let _upd = { checando:false, ultima:null, info:null, erro:null, avisou:false };
